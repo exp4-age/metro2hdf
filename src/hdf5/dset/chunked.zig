@@ -18,11 +18,13 @@ pub fn Chunked(comptime T: type) type {
             path: [:0]const u8,
             shape: usize,
             file_id: hdf5.hid_t,
-        ) Self {
+        ) !Self {
+            const rows = if (shape > 1) shape else 1;
+            if (buffer.len < rows) return error.BufferTooSmall;
             return .{
                 .buffer = buffer,
                 .path = path,
-                .shape = if (shape > 1) shape else 1,
+                .shape = rows,
                 .file_id = file_id,
             };
         }

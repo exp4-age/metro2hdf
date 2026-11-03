@@ -65,7 +65,7 @@ pub fn sortEvents(
             defer allocator.free(path);
             var h5d: hdf5.BufferedDset(f64) =
                 if (chunk_buf) |buf|
-                    .chunked(buf, path, 8, h5f.id)
+                    try .chunked(buf, path, 8, h5f.id)
                 else
                     .allocating(allocator, path, 8, h5f.id);
             defer h5d.close();

@@ -101,8 +101,8 @@ pub fn Buffered(comptime T: type) type {
             path: [:0]const u8,
             shape: usize,
             file_id: hdf5.hid_t,
-        ) Self {
-            return .{ .interface = .{ .chunked = .init(buffer, path, shape, file_id) } };
+        ) !Self {
+            return .{ .interface = .{ .chunked = try .init(buffer, path, shape, file_id) } };
         }
 
         pub fn appendRow(self: *Self, row: []const T) !void {
