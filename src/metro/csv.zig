@@ -80,7 +80,7 @@ pub fn parseChannel(
     // Parse additional attributes if present
     while (reader.peekDelimiterInclusive('\n')) |marker| {
         if (std.mem.find(u8, marker, ":")) |idx| {
-            if (marker.len > idx + 3) {
+            if (idx > 2 and marker.len > idx + 3) {
                 const name = marker[2..idx];
                 const value = marker[idx + 2 .. marker.len - 1];
                 try h5a.append(name, value);
