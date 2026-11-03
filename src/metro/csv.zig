@@ -78,10 +78,14 @@ pub fn parseChannel(
     } else return error.CorruptedFile;
 
     // Parse additional attributes if present
-    while (reader.peekDelimiterExclusive('\n')) |marker| {
+    while (reader.peekDelimiterInclusive('\n')) |marker| {
         if (std.mem.find(u8, marker, ":")) |idx| {
-            if (marker.len > idx + 2) try h5a.append(marker[2..idx], marker[idx + 2 ..]);
-            reader.toss(marker.len + 1);
+            if (marker.len > idx + 3) {
+                const name = marker[2..idx];
+                const value = marker[idx + 2 .. marker.len - 1];
+                try h5a.append(name, value);
+            }
+            reader.toss(marker.len);
         } else break;
     } else |_| return error.CorruptedFile;
 

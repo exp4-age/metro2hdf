@@ -31,18 +31,19 @@ pub fn parse(
         if (scan_marker.len < 8 or !std.mem.startsWith(u8, scan_marker, "# SCAN ")) continue;
         const scan_idx = std.fmt.parseInt(usize, scan_marker[7..], 10) catch continue;
 
-        while (reader.peekDelimiterExclusive('\n')) |step_marker| {
+        while (reader.peekDelimiterInclusive('\n')) |step_marker| {
             // Go back to main loop if a scan marker was found without
             // advancing seek position
             if (std.mem.startsWith(u8, step_marker, "# SCAN ")) break;
-            reader.toss(step_marker.len + 1);
+            reader.toss(step_marker.len);
 
             // Search for a step marker and parse the index and value
             if (step_marker.len < 8 or !std.mem.startsWith(u8, step_marker, "# STEP ")) continue;
-            const mi = std.mem.findScalar(u8, step_marker, ':') orelse continue;
-            if (step_marker.len < mi + 3) continue;
-            const step_idx = std.fmt.parseInt(usize, step_marker[7..mi], 10) catch continue;
-            const step_val = try allocator.dupeSentinel(u8, step_marker[mi + 2 ..], 0);
+            const step = step_marker[7..step_marker.len - 1];
+            const sep = std.mem.findScalar(u8, step, ':') orelse continue;
+            if (step.len < sep + 3) continue;
+            const step_idx = std.fmt.parseInt(usize, step[0..sep], 10) catch continue;
+            const step_val = try allocator.dupeSentinel(u8, step[sep + 2 ..], 0);
             defer allocator.free(step_val);
 
             const path = try allocator.printSentinel("{d}/by_idx/{d}/{s}", .{ scan_idx, step_idx, name }, 0);
@@ -54,8 +55,8 @@ pub fn parse(
                     .allocating(allocator, path, shape, h5f.id);
             defer h5d.close();
 
-            while (reader.peekDelimiterExclusive('\n')) |line| {
-                var it = std.mem.splitScalar(u8, line, '\t');
+            while (reader.peekDelimiterInclusive('\n')) |line| {
+                var it = std.mem.splitScalar(u8, line[0 .. line.len - 1], '\t');
                 var col_count: usize = 0;
                 while (it.next()) |col| : (col_count += 1) {
                     const val = std.fmt.parseFloat(f64, col) catch break;
@@ -71,7 +72,7 @@ pub fn parse(
                     if (std.mem.startsWith(u8, line, "# STEP ")) break;
                 }
 
-                reader.toss(line.len + 1);
+                reader.toss(line.len);
             } else |_| {}
 
             // Write the buffered data to the hdf5 file
