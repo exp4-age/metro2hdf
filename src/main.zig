@@ -246,7 +246,10 @@ pub fn main(init: std.process.Init) !void {
             progress_channels.completeOne();
 
             // Open input file
-            var file = try dir.openFile(io, ch.path, .{ .mode = .read_only });
+            var file = dir.openFile(io, ch.path, .{ .mode = .read_only }) catch {
+                summary.skipped_channels += 1;
+                continue;
+            };
             defer file.close(io);
 
             // Parse data and write to the hdf5 file
