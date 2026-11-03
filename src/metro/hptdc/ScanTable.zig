@@ -98,11 +98,11 @@ fn rebuildTable(
     file_reader: *std.Io.File.Reader,
 ) !void {
     comptime {
-        if (@hasField(Marker, "scan_marker")) {
-            @compileError("Field scan_marker required");
+        if (!@hasDecl(Marker, "scan_marker")) {
+            @compileError("Decl scan_marker required");
         }
-        if (@hasField(Marker, "step_marker")) {
-            @compileError("Field step_marker required");
+        if (!@hasDecl(Marker, "step_marker")) {
+            @compileError("Decl step_marker required");
         }
     }
     // Clear any step tables added during parsing
