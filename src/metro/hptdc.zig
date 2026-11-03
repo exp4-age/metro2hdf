@@ -78,11 +78,11 @@ pub fn parseChannel(
     }
 
     // Create and parse parameter table, it is okay if it fails
-    var h5a: hdf5.AttrList = try .init(allocator);
+    var h5a: hdf5.AttrList = .init(allocator);
     defer h5a.deinit();
-    h5a.append("name", ch.name) catch {};
-    h5a.append("mode", @tagName(mode)) catch {};
-    if (param_table_size > 0 and param_table_offset > header_size) {
+    h5a.put("name", ch.name) catch {};
+    h5a.put("mode", @tagName(mode)) catch {};
+    if (param_table_size > 0 and header_size >= 0 and param_table_offset > header_size) {
         parseParamTable(&h5a, &file_reader, param_table_offset, param_table_size) catch {};
     }
 
@@ -118,6 +118,6 @@ fn parseParamTable(
         const value = param.next() orelse continue;
         if (param.next() != null) continue;
         for (name) |c| if (!std.ascii.isAlphanumeric(c)) continue :outer;
-        try h5a.append(name, value);
+        try h5a.put(name, value);
     }
 }

@@ -18,25 +18,21 @@ pub fn addChannel(
     try self.channels.append(allocator, channel);
 }
 
-pub fn writeAttrs(self: *@This(), h5f: *hdf5.File, allocator: std.mem.Allocator) !void {
-    var h5a = try hdf5.AttrList.init(allocator);
+pub fn writeAttrs(self: *Run, h5f: *hdf5.File, allocator: std.mem.Allocator) !void {
+    var h5a: hdf5.AttrList = .init(allocator);
     defer h5a.deinit();
 
     // Measurement run number
-    try h5a.append("number", self.num);
-
+    try h5a.put("number", self.num);
     // Measurement name
-    try h5a.append("name", self.name);
-
+    try h5a.put("name", self.name);
     var buf: [10]u8 = undefined;
-
     // Format and append the date
     const date = try std.fmt.bufPrint(&buf, "{s}-{s}-{s}", .{ self.date[0..2], self.date[2..4], self.date[4..8] });
-    try h5a.append("date", date);
-
+    try h5a.put("date", date);
     // Format and append the time
     const time = try std.fmt.bufPrint(&buf, "{s}:{s}:{s}", .{ self.time[0..2], self.time[2..4], self.time[4..6] });
-    try h5a.append("time", time);
+    try h5a.put("time", time);
 
     // Write the attributes to the root group
     var root = try h5f.openRoot();

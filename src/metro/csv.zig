@@ -38,7 +38,7 @@ pub fn parseChannel(
     }
 
     // Create an attribute list
-    var h5a: hdf5.AttrList = try .init(allocator);
+    var h5a: hdf5.AttrList = .init(allocator);
     defer h5a.deinit();
 
     // Get the channel name
@@ -47,7 +47,7 @@ pub fn parseChannel(
             return error.MissingAttribute;
         }
         if (!std.mem.eql(u8, marker[8..], ch.name)) return error.ChannelMismatch;
-        try h5a.append("name", ch.name);
+        try h5a.put("name", ch.name);
     } else return error.CorruptedFile;
 
     // Get the hint
@@ -55,7 +55,7 @@ pub fn parseChannel(
         if (marker.len < 9 or !std.mem.startsWith(u8, marker, "# Hint: ")) {
             return error.MissingAttribute;
         }
-        try h5a.append("hint", marker[8..]);
+        try h5a.put("hint", marker[8..]);
     } else return error.CorruptedFile;
 
     // Get the frequency
@@ -64,7 +64,7 @@ pub fn parseChannel(
         if (marker.len < 14 or !std.mem.startsWith(u8, marker, "# Frequency: ")) {
             return error.MissingAttribute;
         }
-        try h5a.append("freq", marker[13..]);
+        try h5a.put("freq", marker[13..]);
         freq = .fromString(marker[13..]);
     } else return error.CorruptedFile;
 
@@ -83,7 +83,7 @@ pub fn parseChannel(
             if (idx > 2 and marker.len > idx + 3) {
                 const name = marker[2..idx];
                 const value = marker[idx + 2 .. marker.len - 1];
-                try h5a.append(name, value);
+                try h5a.put(name, value);
             }
             reader.toss(marker.len);
         } else break;
