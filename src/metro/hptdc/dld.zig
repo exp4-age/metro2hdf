@@ -79,19 +79,20 @@ pub fn sortEvents(
             while (size < step.data_size) : (size += @sizeOf(Hit)) {
                 const hit = try reader.takeStruct(Hit, .little);
 
-                // More than 8 tdc channels are currently not supported
                 if (hit.channel > 7) {
+                    // More than 8 tdc channels are currently not supported
                     @branchHint(.unlikely);
                     continue;
-                }
-
-                if (hit.channel == mcp_channel) {
-                    // Append previous event to the dataset (the chunk buffer is
-                    // automatically written to the hdf5 file when it is full)
-                    if (mask == filter) try h5d.appendRow(&row_buf);
-                    // Reset times and mask for the next event
+                } else if (hit.channel == mcp_channel) {
+                    // An event always starts with an MCP signal, so
+                    // append previous event to the dataset and
+                    // reset times and mask
+                    if ((mask & filter) == filter) try h5d.appendRow(&row_buf);
                     row_buf = @splat(0);
                     mask = 0;
+                } else if (mask == 0) {
+                    // Skip signals before the first MCP signal
+                    continue;
                 }
 
                 // Bit mask corresponding to the channel of the hit
@@ -107,12 +108,12 @@ pub fn sortEvents(
             }
 
             // Append the last event
-            if (mask == filter) try h5d.appendRow(&row_buf);
+            if ((mask & filter) == filter) try h5d.appendRow(&row_buf);
+
             // Write the dataset / the last chunk
             try h5d.flush();
             // Skip to the next step if the dataset was empty
             if (!h5d.exists()) continue;
-
             // Write attributes to the dataset
             h5a.write(h5d.id()) catch {};
             // Create a shortcut link scan_idx/step_val pointing to scan_idx/by_idx/step_idx
