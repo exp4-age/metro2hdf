@@ -140,7 +140,10 @@ pub fn main(init: std.process.Init) !void {
     defer dir.close(io);
 
     // Try opening output directory
-    const out_dir = try dir.openDir(io, output_dir, .{});
+    const out_dir = dir.openDir(io, output_dir, .{}) catch |err| {
+        std.log.err("could not open output directory '{s}'", .{output_dir});
+        return err;
+    };
     defer out_dir.close(io);
 
     // Build a table of runs and channel files
