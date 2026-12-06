@@ -9,10 +9,10 @@ pub fn parse(
     name: []const u8,
     h5a: *hdf5.AttrList,
     allocator: std.mem.Allocator,
-    options: metro.Options,
+    args: metro.Args,
 ) !void {
     const col_num: usize = if (shape == 0) 1 else shape;
-    const chunk_size = options.chunk_size;
+    const chunk_size = args.chunk_size;
 
     // Allocate a row buffer
     const row_buf = try allocator.alloc(f64, col_num);

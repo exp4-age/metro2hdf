@@ -113,7 +113,7 @@ pub fn sortEvents(
     scan_table: *ScanTable,
     h5a: *hdf5.AttrList,
     allocator: std.mem.Allocator,
-    options: metro.Options,
+    args: metro.Args,
 ) !void {
     // Parse or rebuild the scan table
     try scan_table.parseOrRebuild(Word, u32, file_reader);
@@ -124,7 +124,7 @@ pub fn sortEvents(
     const photon_channel: i8 = 2;
 
     // Event type P or I for either EP or EI coincidences
-    const p2 = options.hptdc_event_type;
+    const p2 = args.hptdc_event_type;
 
     // Maximum number of particles per particle type
     const max_count: usize = 9;
@@ -216,7 +216,7 @@ pub fn sortEvents(
                     // Create name for the dataset
                     var name_buf: [18]u8 = undefined;
                     var name = try std.fmt.bufPrint(&name_buf, "{d}E{d}{c}", .{ i, j, p2 });
-                    if (options.legacy_event_names) {
+                    if (args.legacy_event_names) {
                         for (0..i) |buf_idx| name_buf[buf_idx] = 'E';
                         for (i..j + i) |buf_idx| name_buf[buf_idx] = p2;
                         name = name_buf[0 .. i + j];

@@ -32,15 +32,15 @@ pub fn parse(
     h5f: *hdf5.File,
     io: std.Io,
     allocator: std.mem.Allocator,
-    options: metro.Options,
+    args: metro.Args,
 ) !void {
     // Call the parser based on the file format
     switch (self.format) {
         .txt => {
-            try csv.parseChannel(self, file, h5f, io, allocator, options);
+            try csv.parseChannel(self, file, h5f, io, allocator, args);
         },
         .tdc => {
-            try hptdc.parseChannel(self, file, h5f, io, allocator, options);
+            try hptdc.parseChannel(self, file, h5f, io, allocator, args);
         },
         else => {
             return error.UnknownFormat;

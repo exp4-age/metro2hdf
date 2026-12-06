@@ -34,20 +34,20 @@ pub fn sortEvents(
     scan_table: *ScanTable,
     h5a: *hdf5.AttrList,
     allocator: std.mem.Allocator,
-    options: metro.Options,
+    args: metro.Args,
 ) !void {
     // Parse or rebuild the scan table
     try scan_table.parseOrRebuild(Hit, Hit, file_reader);
     var reader = &file_reader.interface;
 
     // TDC channel number [0,7] of the MCP signal marking the start of an event
-    const mcp_channel: u3 = options.hptdc_hit_mcp;
+    const mcp_channel: u3 = args.hptdc_hit_mcp;
     // Events are filtered based on which channels triggered using a bit mask
-    const filter = options.hptdc_hit_filter;
+    const filter = args.hptdc_hit_filter;
     // Allocate one reusable chunk buffer when chunking is enabled
     var chunk_buf: ?[]f64 = null;
-    if (options.chunk_size != 0) {
-        const chunk_len = @divFloor(options.chunk_size, @sizeOf(f64));
+    if (args.chunk_size != 0) {
+        const chunk_len = @divFloor(args.chunk_size, @sizeOf(f64));
         chunk_buf = try allocator.alloc(f64, chunk_len);
     }
     defer if (chunk_buf) |buf| allocator.free(buf);
