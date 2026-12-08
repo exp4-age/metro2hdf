@@ -29,25 +29,25 @@ zig build -Doptimize=ReleaseFast run -- --glob="raw/*"
 ```console
 Usage: metro2hdf [OPTIONS]...
 
-      --glob=GLOB                 glob string for selecting metro run
+      --glob GLOB                 glob string for selecting metro run
                                   files from a recursive walk over the
                                   current working directory
                                   (default: "*")
-  -e, --exclude=CHANNEL           exclude matching channels from
+  -e, --exclude CHANNEL           exclude matching channels from
                                   processing (can be a glob string)
-  -i, --include=CHANNEL           include only matching channels in
+  -i, --include CHANNEL           include only matching channels in
                                   the processing
       --help                      show this help and exit
 
 OUTPUT OPTIONS
-  -o, --output-dir=DIR            write hdf5 files into the specified
+  -o, --output-dir DIR            write hdf5 files into the specified
                                   directory (default: ".")
       --short-names               shorten the output names to num.h5
                                   (if there are multiple runs with
                                   the same run number, only the first
                                   one is processed)
       --replace                   overwrite existing files
-      --chunk-size=BYTES          write datasets in chunks with given
+      --chunk-size BYTES          write datasets in chunks with given
                                   size, e.g. 100KiB
 
 HPTDC OPTIONS
@@ -55,14 +55,14 @@ HPTDC OPTIONS
                                   searching for scan and step markers
 
 HPTDC OPTIONS (GRPS mode)
-      --hptdc-event-type={EP,EI}  type of recorded particles
+      --hptdc-event-type {EP,EI}  type of recorded particles
                                   (default: "EP")
       --legacy-event-names        use old event names, e.g. EEEP
 
 HPTDC OPTIONS (HITS mode)
-      --hptdc-hit-filter=FILTER   specify a filter for the tdc
+      --hptdc-hit-filter FILTER   specify a filter for the tdc
                                   channels (default: "01111111")
-      --hptdc-hit-mcp=NUM         tdc channel number of the MCP
+      --hptdc-hit-mcp NUM         tdc channel number of the MCP
                                   (default: 6) from 0 to 7
 ```
 
@@ -73,7 +73,7 @@ HPTDC OPTIONS (HITS mode)
 > are not supported.
 
 ```bash
-metro2hdf --glob="raw/*" --output-dir="events"
+metro2hdf --glob "raw/*" --output-dir "events"
 ```
 
 > 🛈 On Windows the equivalent glob string would be `"raw\\*"`.
@@ -124,7 +124,7 @@ In case of a single measurement without steps this will look like this:
 ### Chunked datasets
 
 The data can be parsed and written in chunks by specifying a chunk
-size with the argument `--chunk-size=BYTES`. The size can be given
+size with the argument `--chunk-size BYTES`. The size can be given
 as a number or a number with a unit suffix, e.g. `10240` or `10KiB`.
 The chunking will apply to all continuous data streams.
 
@@ -140,13 +140,13 @@ be loaded into memory completely.
 ### Exclude channels
 
 Channels may be excluded by either listing the unwanted channels
-`--exclude="channel"` or including only the desired channels with
-`--include="channel"`. Multiple channels may be excluded / included:
-`-i="channel1" -i="channel2"`. The given strings are `glob` matched
-with the detected channels, e.g. `-e="coinc2_rd!*"` skips most
+`--exclude "channel"` or including only the desired channels with
+`--include "channel"`. Multiple channels may be excluded / included:
+`-i "channel1" -i "channel2"`. The given strings are `glob` matched
+with the detected channels, e.g. `-e "coinc2_rd!*"` skips most
 coincidence data channels, which are useful during data acquisition
 but usually not used in data evaluation. In order to only get the
-sorted events `-i="coinc2_rd#groups"` can be used.
+sorted events `-i "coinc2_rd#groups"` can be used.
 
 The include list (if not empty) is matched first, any 'surviving'
 channels are then tested for matches in the exclude list.

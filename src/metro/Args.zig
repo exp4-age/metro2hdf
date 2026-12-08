@@ -20,25 +20,25 @@ hptdc_hit_mcp: u3 = 6,
 const usage =
     \\Usage: metro2hdf [OPTIONS]...
     \\
-    \\      --glob=GLOB                 glob string for selecting metro run
+    \\      --glob GLOB                 glob string for selecting metro run
     \\                                  files from a recursive walk over the
     \\                                  current working directory
     \\                                  (default: "*")
-    \\  -e, --exclude=CHANNEL           exclude matching channels from
+    \\  -e, --exclude CHANNEL           exclude matching channels from
     \\                                  processing (can be a glob string)
-    \\  -i, --include=CHANNEL           include only matching channels in
+    \\  -i, --include CHANNEL           include only matching channels in
     \\                                  the processing
     \\      --help                      show this help and exit
     \\
     \\OUTPUT OPTIONS
-    \\  -o, --output-dir=DIR            write hdf5 files into the specified
+    \\  -o, --output-dir DIR            write hdf5 files into the specified
     \\                                  directory (default: ".")
     \\      --short-names               shorten the output names to num.h5
     \\                                  (if there are multiple runs with
     \\                                  the same run number, only the first
     \\                                  one is processed)
     \\      --replace                   overwrite existing files
-    \\      --chunk-size=BYTES          write datasets in chunks with given
+    \\      --chunk-size BYTES          write datasets in chunks with given
     \\                                  size, e.g. 100KiB
     \\
     \\HPTDC OPTIONS
@@ -46,14 +46,14 @@ const usage =
     \\                                  searching for scan and step markers
     \\
     \\HPTDC OPTIONS (GRPS mode)
-    \\      --hptdc-event-type={EP,EI}  type of recorded particles
+    \\      --hptdc-event-type {EP,EI}  type of recorded particles
     \\                                  (default: "EP")
     \\      --legacy-event-names        use old event names, e.g. EEEP
     \\
     \\HPTDC OPTIONS (HITS mode)
-    \\      --hptdc-hit-filter=FILTER   specify a filter for the tdc
+    \\      --hptdc-hit-filter FILTER   specify a filter for the tdc
     \\                                  channels (default: "01111111")
-    \\      --hptdc-hit-mcp=NUM         tdc channel number of the MCP
+    \\      --hptdc-hit-mcp NUM         tdc channel number of the MCP
     \\                                  (default: 6) from 0 to 7
     \\
 ;
