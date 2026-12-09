@@ -62,12 +62,13 @@ pub fn parse(allocator: Allocator, args: std.process.Args, writer: *Io.Writer) !
     var self: Args = .{};
 
     self.glob = try allocator.dupeSentinel(u8, self.glob, 0);
-    errdefer allocator.free(self.glob);
+    // self.glob needs to be free'd in case the allocation of self.output_dir fails
+    // but will be handled by self.deinit at any later failures
+    var alloc_success: bool = false;
+    errdefer if (!alloc_success) allocator.free(self.glob);
     self.output_dir = try allocator.dupeSentinel(u8, self.output_dir, 0);
-    errdefer allocator.free(self.output_dir);
-
-    errdefer self.exclude.deinit(allocator);
-    errdefer self.include.deinit(allocator);
+    alloc_success = true;
+    errdefer self.deinit(allocator);
 
     var it = try args.iterateAllocator(allocator);
     defer it.deinit();
@@ -77,16 +78,11 @@ pub fn parse(allocator: Allocator, args: std.process.Args, writer: *Io.Writer) !
         var arg: []const u8 = argv;
         var val: [:0]const u8 = "";
 
-        // Show usage if argument parsing fails
-        errdefer {
-            std.log.err("could not parse argument {s} {s}", .{ arg, val });
-            std.log.info("{s}", .{usage});
-        }
-
         // Parse arguments without value
         if (std.mem.eql(u8, argv, "--help")) {
-            writer.writeAll(usage) catch {};
-            writer.flush() catch {};
+            try writer.writeAll(usage);
+            try writer.flush();
+            self.deinit(allocator);
             return null;
         } else if (std.mem.eql(u8, argv, "--short-names")) {
             self.short_names = true;
@@ -108,24 +104,49 @@ pub fn parse(allocator: Allocator, args: std.process.Args, writer: *Io.Writer) !
             val = argv[idx + 1 ..];
         } else {
             arg = argv;
-            val = it.next() orelse return error.MissingArgValue;
-            if (val[0] == '-') return error.MissingArgValue;
+            val = it.next() orelse "";
         }
 
         if (std.mem.eql(u8, arg, "--glob")) {
+            if (val.len == 0) {
+                std.debug.print("{s}", .{usage});
+                return error.MissingGlobString;
+            }
+            const glob = try allocator.dupeSentinel(u8, val, 0);
             allocator.free(self.glob);
-            self.glob = try allocator.dupeSentinel(u8, val, 0);
+            self.glob = glob;
         } else if (std.mem.eql(u8, arg, "--output-dir") or std.mem.eql(u8, arg, "-o")) {
+            if (val.len == 0) {
+                std.debug.print("{s}", .{usage});
+                return error.MissingOutputDir;
+            }
+            const output_dir = try allocator.dupeSentinel(u8, val , 0);
             allocator.free(self.output_dir);
-            self.output_dir = try allocator.dupeSentinel(u8, val , 0);
+            self.output_dir = output_dir;
         } else if (std.mem.eql(u8, arg, "--exclude") or std.mem.eql(u8, arg, "-e")) {
-            try self.exclude.append(allocator, val);
+            if (val.len == 0) {
+                std.debug.print("{s}", .{usage});
+                return error.MissingExcludeString;
+            }
+            const exclude: [:0]const u8 = try allocator.dupeSentinel(u8, val, 0);
+            errdefer allocator.free(exclude);
+            try self.exclude.append(allocator, exclude);
         } else if (std.mem.eql(u8, arg, "--include") or std.mem.eql(u8, arg, "-i")) {
-            try self.include.append(allocator, val);
+            if (val.len == 0) {
+                std.debug.print("{s}", .{usage});
+                return error.MissingIncludeString;
+            }
+            const include: [:0]const u8 = try allocator.dupeSentinel(u8, val, 0);
+            errdefer allocator.free(include);
+            try self.include.append(allocator, include);
         } else if (std.mem.eql(u8, arg, "--chunk-size")) {
-            self.chunk_size = try std.fmt.parseIntSizeSuffix(val, 10);
+            self.chunk_size = std.fmt.parseIntSizeSuffix(val, 10) catch |err| {
+                std.debug.print("{s}", .{usage});
+                return err;
+            };
             if (self.chunk_size <= 1000) {
                 std.log.err("chunk size must be > {s}", .{ "1kB" });
+                std.debug.print("{s}", .{usage});
                 return error.ChunkSizeTooSmall;
             }
         } else if (std.mem.eql(u8, arg, "--hptdc-event-type")) {
@@ -134,18 +155,30 @@ pub fn parse(allocator: Allocator, args: std.process.Args, writer: *Io.Writer) !
             } else if (std.mem.eql(u8, val, "EI")) {
                 self.hptdc_event_type = 'I';
             } else {
+                std.debug.print("{s}", .{usage});
                 return error.UnknownEventType;
             }
         } else if (std.mem.eql(u8, arg, "--hptdc-hit-filter")) {
-            self.hptdc_hit_filter = try std.fmt.parseInt(u8, val, 2);
+            if (val.len != 8) {
+                std.debug.print("{s}", .{usage});
+                return error.InvalidMask;
+            }
+            self.hptdc_hit_filter = std.fmt.parseInt(u8, val, 2) catch |err| {
+                std.debug.print("{s}", .{usage});
+                return err;
+            };
         } else if (std.mem.eql(u8, arg, "--hptdc-hit-mcp")) {
-            const channel = try std.fmt.parseInt(u64, val, 10);
+            const channel = std.fmt.parseInt(u64, val, 10) catch |err| {
+                std.debug.print("{s}", .{usage});
+                return err;
+            };
             if (channel > 7) {
                 std.log.err("tdc channels > 7 are not supported", .{});
                 return error.UnsupportedTdcChannel;
             }
             self.hptdc_hit_mcp = @intCast(channel);
         } else {
+            std.debug.print("{s}", .{usage});
             return error.UnknownArgument;
         }
     }
@@ -155,7 +188,9 @@ pub fn parse(allocator: Allocator, args: std.process.Args, writer: *Io.Writer) !
 
 pub fn deinit(self: *Args, allocator: Allocator) void {
     allocator.free(self.glob);
+    for (self.exclude.items) |item| allocator.free(item);
     self.exclude.deinit(allocator);
+    for (self.include.items) |item| allocator.free(item);
     self.include.deinit(allocator);
     allocator.free(self.output_dir);
 }
