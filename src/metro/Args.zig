@@ -2,7 +2,11 @@ const Args = @This();
 
 const std = @import("std");
 const Io = std.Io;
-const Allocator = std.mem.Allocator;
+const fmt = std.fmt;
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const process = std.process;
+const fatal = std.process.fatal;
 
 glob: [:0]const u8 = "*",
 exclude: std.ArrayList([:0]const u8) = .empty,
@@ -18,179 +22,155 @@ hptdc_hit_filter: u8 = (@as(u8, 1) << 7) - 1,
 hptdc_hit_mcp: u3 = 6,
 
 const usage =
-    \\Usage: metro2hdf [OPTIONS]...
+    \\Usage: metro2hdf [options]...
     \\
-    \\      --glob GLOB                 glob string for selecting metro run
-    \\                                  files from a recursive walk over the
-    \\                                  current working directory
-    \\                                  (default: "*")
-    \\  -e, --exclude CHANNEL           exclude matching channels from
-    \\                                  processing (can be a glob string)
-    \\  -i, --include CHANNEL           include only matching channels in
-    \\                                  the processing
-    \\      --help                      show this help and exit
+    \\  Reads and processes metro data files and writes the datasets
+    \\  into HDF5 files grouped by run.
     \\
-    \\OUTPUT OPTIONS
-    \\  -o, --output-dir DIR            write hdf5 files into the specified
-    \\                                  directory (default: ".")
-    \\      --short-names               shorten the output names to num.h5
-    \\                                  (if there are multiple runs with
-    \\                                  the same run number, only the first
-    \\                                  one is processed)
-    \\      --replace                   overwrite existing files
-    \\      --chunk-size BYTES          write datasets in chunks with given
-    \\                                  size, e.g. 100KiB
+    \\Input Options:
+    \\  -g, --glob [pattern]        glob string for selecting metro run
+    \\                              files from a recursive walk over the
+    \\                              current working directory
+    \\                              (default: "*")
+    \\  -e, --exclude [channel]     exclude matching channels from
+    \\                              processing (can be a glob string)
+    \\  -i, --include [channel]     include only matching channels in
+    \\                              the processing
     \\
-    \\HPTDC OPTIONS
-    \\      --hptdc-rebuild-tables      force rebuild of step tables by
-    \\                                  searching for scan and step markers
+    \\Output Options:
+    \\  -o, --output-dir [dir]      write hdf5 files into the specified
+    \\                              directory (default: ".")
+    \\  --short-names               shorten the output names to num.h5
+    \\                              (if there are multiple runs with
+    \\                              the same run number, only the first
+    \\                              one is processed)
+    \\  --replace                   overwrite existing files
+    \\  --chunk-size [bytes]        write datasets in chunks with given
+    \\                              size, e.g. 100KiB
     \\
-    \\HPTDC OPTIONS (GRPS mode)
-    \\      --hptdc-event-type {EP,EI}  type of recorded particles
-    \\                                  (default: "EP")
-    \\      --legacy-event-names        use old event names, e.g. EEEP
+    \\HPTDC Options:
+    \\  --hptdc-rebuild-tables      force rebuild of step tables by
+    \\                              searching for scan and step markers
     \\
-    \\HPTDC OPTIONS (HITS mode)
-    \\      --hptdc-hit-filter FILTER   specify a filter for the tdc
-    \\                                  channels (default: "01111111")
-    \\      --hptdc-hit-mcp NUM         tdc channel number of the MCP
-    \\                                  (default: 6) from 0 to 7
+    \\HPTDC Options (GRPS mode):
+    \\  --hptdc-event-type [EP|EI]  type of recorded particles (default: "EP")
+    \\  --legacy-event-names        use old event names, e.g. EEEP
+    \\
+    \\HPTDC Options (HITS mode):
+    \\  --hptdc-hit-filter [mask]   specify a mask filter for the tdc
+    \\                              channels (default: "01111111")
+    \\  --hptdc-hit-mcp [num]       tdc channel number of the MCP
+    \\                              (default: 6) from 0 to 7
+    \\
+    \\General Options:
+    \\  -h, --help                  print this help and exit
     \\
 ;
 
-pub fn parse(allocator: Allocator, args: std.process.Args, writer: *Io.Writer) !?Args {
+pub fn parse(init: process.Init) !Args {
+    const arena = init.arena.allocator();
+
+    // Initialize the args with default values
     var self: Args = .{};
 
-    self.glob = try allocator.dupeSentinel(u8, self.glob, 0);
-    // self.glob needs to be free'd in case the allocation of self.output_dir fails
-    // but will be handled by self.deinit at any later failures
-    var alloc_success: bool = false;
-    errdefer if (!alloc_success) allocator.free(self.glob);
-    self.output_dir = try allocator.dupeSentinel(u8, self.output_dir, 0);
-    alloc_success = true;
-    errdefer self.deinit(allocator);
-
-    var it = try args.iterateAllocator(allocator);
-    defer it.deinit();
-    _ = it.next();
-
-    while (it.next()) |argv| {
-        var arg: []const u8 = argv;
-        var val: [:0]const u8 = "";
-
-        // Parse arguments without value
-        if (std.mem.eql(u8, argv, "--help")) {
-            try writer.writeAll(usage);
-            try writer.flush();
-            self.deinit(allocator);
-            return null;
-        } else if (std.mem.eql(u8, argv, "--short-names")) {
+    const args = try init.minimal.args.toSlice(arena);
+    var i: usize = 1;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (!mem.startsWith(u8, arg, "-")) {
+            fatal("unexpected parameter {s}", .{arg});
+        }
+        if (mem.eql(u8, arg, "--help") or mem.eql(u8, arg, "-h")) {
+            try Io.File.stdout().writeStreamingAll(init.io, usage);
+            process.cleanExit(init.io);
+        } else if (mem.eql(u8, arg, "--glob") or mem.eql(u8, arg, "-g")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --glob", .{});
+            }
+            i += 1;
+            self.glob = args[i];
+        } else if (mem.eql(u8, arg, "--exclude") or mem.eql(u8, arg, "-e")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --exclude", .{});
+            }
+            i += 1;
+            const next_arg = args[i];
+            try self.exclude.append(arena, next_arg);
+        } else if (mem.eql(u8, arg, "--include") or mem.eql(u8, arg, "-i")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --include", .{});
+            }
+            i += 1;
+            const next_arg = args[i];
+            try self.include.append(arena, next_arg);
+        } else if (mem.eql(u8, arg, "--output-dir") or mem.eql(u8, arg, "-o")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --output-dir", .{});
+            }
+            i += 1;
+            self.output_dir = args[i];
+        } else if (mem.eql(u8, arg, "--short-names")) {
             self.short_names = true;
-            continue;
-        } else if (std.mem.eql(u8, argv, "--replace")) {
+        } else if (mem.eql(u8, arg, "--replace")) {
             self.replace = true;
-            continue;
-        } else if (std.mem.eql(u8, argv, "--hptdc-rebuild-tables")) {
-            self.hptdc_rebuild_tables = true;
-            continue;
-        } else if (std.mem.eql(u8, argv, "--legacy-event-names")) {
-            self.legacy_event_names = true;
-            continue;
-        }
-
-        // Split into argument and value
-        if (std.mem.findScalar(u8, argv, '=')) |idx| {
-            arg = argv[0 .. idx];
-            val = argv[idx + 1 ..];
-        } else {
-            arg = argv;
-            val = it.next() orelse "";
-        }
-
-        if (std.mem.eql(u8, arg, "--glob")) {
-            if (val.len == 0) {
-                std.debug.print("{s}", .{usage});
-                return error.MissingGlobString;
+        } else if (mem.eql(u8, arg, "--chunk-size")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --chunk-size", .{});
             }
-            const glob = try allocator.dupeSentinel(u8, val, 0);
-            allocator.free(self.glob);
-            self.glob = glob;
-        } else if (std.mem.eql(u8, arg, "--output-dir") or std.mem.eql(u8, arg, "-o")) {
-            if (val.len == 0) {
-                std.debug.print("{s}", .{usage});
-                return error.MissingOutputDir;
-            }
-            const output_dir = try allocator.dupeSentinel(u8, val , 0);
-            allocator.free(self.output_dir);
-            self.output_dir = output_dir;
-        } else if (std.mem.eql(u8, arg, "--exclude") or std.mem.eql(u8, arg, "-e")) {
-            if (val.len == 0) {
-                std.debug.print("{s}", .{usage});
-                return error.MissingExcludeString;
-            }
-            const exclude: [:0]const u8 = try allocator.dupeSentinel(u8, val, 0);
-            errdefer allocator.free(exclude);
-            try self.exclude.append(allocator, exclude);
-        } else if (std.mem.eql(u8, arg, "--include") or std.mem.eql(u8, arg, "-i")) {
-            if (val.len == 0) {
-                std.debug.print("{s}", .{usage});
-                return error.MissingIncludeString;
-            }
-            const include: [:0]const u8 = try allocator.dupeSentinel(u8, val, 0);
-            errdefer allocator.free(include);
-            try self.include.append(allocator, include);
-        } else if (std.mem.eql(u8, arg, "--chunk-size")) {
-            self.chunk_size = std.fmt.parseIntSizeSuffix(val, 10) catch |err| {
-                std.debug.print("{s}", .{usage});
-                return err;
+            i += 1;
+            const next_arg = args[i];
+            self.chunk_size = fmt.parseIntSizeSuffix(next_arg, 10) catch {
+                fatal("expected [bytes] after --chunk-size, found {q}", .{next_arg});
             };
             if (self.chunk_size <= 1000) {
-                std.log.err("chunk size must be > {s}", .{ "1kB" });
-                std.debug.print("{s}", .{usage});
-                return error.ChunkSizeTooSmall;
+                fatal("chunk size must be > 1kB", .{});
             }
-        } else if (std.mem.eql(u8, arg, "--hptdc-event-type")) {
-            if (std.mem.eql(u8, val, "EP")) {
+        } else if (mem.eql(u8, arg, "--hptdc-rebuild-tables")) {
+            self.hptdc_rebuild_tables = true;
+        } else if (mem.eql(u8, arg, "--hptdc-event-type")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --hptdc-event-type", .{});
+            }
+            i += 1;
+            const next_arg = args[i];
+            if (mem.eql(u8, next_arg, "EP")) {
                 self.hptdc_event_type = 'P';
-            } else if (std.mem.eql(u8, val, "EI")) {
+            } else if (mem.eql(u8, next_arg, "EI")) {
                 self.hptdc_event_type = 'I';
             } else {
-                std.debug.print("{s}", .{usage});
-                return error.UnknownEventType;
+                fatal("expected [EP|EI] after --hptdc-event-type, found {q}", .{next_arg});
             }
-        } else if (std.mem.eql(u8, arg, "--hptdc-hit-filter")) {
-            if (val.len != 8) {
-                std.debug.print("{s}", .{usage});
-                return error.InvalidMask;
+        } else if (mem.eql(u8, arg, "--legacy-event-names")) {
+            self.legacy_event_names = true;
+        } else if (mem.eql(u8, arg, "--hptdc-hit-filter")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --hptdc-hit-filter", .{});
             }
-            self.hptdc_hit_filter = std.fmt.parseInt(u8, val, 2) catch |err| {
-                std.debug.print("{s}", .{usage});
-                return err;
+            i += 1;
+            const next_arg = args[i];
+            if (next_arg.len != 8) {
+                fatal("mask filter must be of length 8", .{});
+            }
+            self.hptdc_hit_filter = fmt.parseInt(u8, next_arg, 2) catch {
+                fatal("expected [mask] after --hptdc-hit-filter, found {q}", .{next_arg});
             };
-        } else if (std.mem.eql(u8, arg, "--hptdc-hit-mcp")) {
-            const channel = std.fmt.parseInt(u64, val, 10) catch |err| {
-                std.debug.print("{s}", .{usage});
-                return err;
+        } else if (mem.eql(u8, arg, "--hptdc-hit-mcp")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --hptdc-hit-mcp", .{});
+            }
+            i += 1;
+            const next_arg = args[i];
+            const channel = fmt.parseInt(u64, next_arg, 10) catch {
+                fatal("expected [num] after --hptdc-hit-mcp, found {q}", .{next_arg});
             };
             if (channel > 7) {
-                std.log.err("tdc channels > 7 are not supported", .{});
-                return error.UnsupportedTdcChannel;
+                fatal("tdc channels > 7 are not supported", .{});
             }
             self.hptdc_hit_mcp = @intCast(channel);
         } else {
-            std.debug.print("{s}", .{usage});
-            return error.UnknownArgument;
+            fatal("unrecognized parameter: {q}", .{arg});
         }
     }
 
     return self;
-}
-
-pub fn deinit(self: *Args, allocator: Allocator) void {
-    allocator.free(self.glob);
-    for (self.exclude.items) |item| allocator.free(item);
-    self.exclude.deinit(allocator);
-    for (self.include.items) |item| allocator.free(item);
-    self.include.deinit(allocator);
-    allocator.free(self.output_dir);
 }

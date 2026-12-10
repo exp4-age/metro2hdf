@@ -1,45 +1,48 @@
 const std = @import("std");
 const Io = std.Io;
+const process = std.process;
+const fatal = std.process.fatal;
 
 const glob = @import("glob.zig");
 const metro = @import("metro.zig");
 const hdf5 = @import("hdf5.zig");
 
-pub fn main(init: std.process.Init) !void {
+pub fn main(init: process.Init) !void {
     const io = init.io;
 
-    var stdout_buffer: [1024]u8 = undefined;
+    var stdout_buffer: [4096]u8 align(std.heap.page_size_min) = undefined;
     var stdout_file_writer: Io.File.Writer = .init(.stdout(), io, &stdout_buffer);
     const stdout_writer = &stdout_file_writer.interface;
 
-    // Get the c allocator
-    const allocator = std.heap.c_allocator;
+    // c allocator for data processing
+    const alloc = std.heap.c_allocator;
+    // Arena allocator for the rest of the program
+    const arena = init.arena.allocator();
 
     // Parse command line arguments
-    const parse_args: ?metro.Args = try .parse(allocator, init.minimal.args, stdout_writer);
-    var args = parse_args orelse return;
-    defer args.deinit(allocator);
+    const args: metro.Args = try .parse(init);
 
     var summary: metro.Summary = .start_timer(io);
     const parent_progress_node = std.Progress.start(io, .{ .root_name = "metro2hdf" });
     errdefer parent_progress_node.end();
 
     // Get current working directory for glob'ing input files
-    const dir = try Io.Dir.cwd().openDir(io, ".", .{ .iterate = true });
+    const dir = Io.Dir.cwd().openDir(io, ".", .{ .iterate = true }) catch {
+        fatal("could not open cwd for glob'ing", .{});
+    };
     defer dir.close(io);
 
     // Try opening output directory
-    const out_dir = dir.openDir(io, args.output_dir, .{}) catch |err| {
-        std.log.err("could not open output directory '{s}'", .{args.output_dir});
-        return err;
+    const out_dir = dir.openDir(io, args.output_dir, .{}) catch {
+        fatal("could not open output directory '{s}'", .{args.output_dir});
     };
     defer out_dir.close(io);
 
     // Build a table of runs and channel files
-    var run_table: metro.RunTable = .init(allocator);
+    var run_table: metro.RunTable = .init(arena);
     defer run_table.deinit();
 
-    var walker = try Io.Dir.walk(dir, allocator);
+    var walker = try Io.Dir.walk(dir, arena);
     defer walker.deinit();
 
     while (true) {
@@ -80,12 +83,10 @@ pub fn main(init: std.process.Init) !void {
         var run = entry.value_ptr;
 
         const filename = if (args.short_names)
-            try std.fmt.allocPrint(allocator, "{s}.h5", .{run.num})
+            try std.fmt.allocPrint(arena, "{s}.h5", .{run.num})
         else
-            try std.fmt.allocPrint(allocator, "{s}_{s}_{s}_{s}.h5", .{ run.num, run.name, run.date, run.time });
-        defer allocator.free(filename);
-        const filepath = try std.fs.path.resolve(allocator, &[_][]const u8{ args.output_dir, filename });
-        defer allocator.free(filepath);
+            try std.fmt.allocPrint(arena, "{s}_{s}_{s}_{s}.h5", .{ run.num, run.name, run.date, run.time });
+        const filepath = try std.fs.path.resolve(arena, &[_][]const u8{ args.output_dir, filename });
 
         // Show which file is being written
         progress_runs.setName(filename);
@@ -116,8 +117,7 @@ pub fn main(init: std.process.Init) !void {
         }
 
         // Create the output hdf5 file
-        const path = try allocator.dupeSentinel(u8, filepath, 0);
-        defer allocator.free(path);
+        const path = try arena.dupeSentinel(u8, filepath, 0);
         var h5f = hdf5.File.create(path) catch |err| {
             std.log.warn("could not create hdf5 file '{s}': {t}", .{ filepath, err });
             continue;
@@ -125,7 +125,7 @@ pub fn main(init: std.process.Init) !void {
         defer h5f.close();
 
         // Write run attributes
-        run.writeAttrs(&h5f, allocator) catch |err| {
+        run.writeAttrs(&h5f, alloc) catch |err| {
             std.log.warn("could not write attributes for run {s}: {t}", .{ run.num, err });
         };
 
@@ -145,7 +145,7 @@ pub fn main(init: std.process.Init) !void {
             defer file.close(io);
 
             // Parse data and write to the hdf5 file
-            if (ch.parse(&file, &h5f, io, allocator, args)) {
+            if (ch.parse(&file, &h5f, io, alloc, args)) {
                 // Add the size of the parsed file
                 if (file.stat(io)) |stat| {
                     summary.input_size += stat.size;
