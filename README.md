@@ -21,49 +21,54 @@ Alternatively, `metro2hdf` can be build from source with
 ```bash
 git clone https://github.com/exp4-age/metro2hdf.git
 cd metro2hdf
-zig build -Doptimize=ReleaseFast run -- --glob="raw/*"
+zig build -Doptimize=ReleaseFast run -- --glob "raw/*"
 ```
 
 ## Usage
 
 ```console
-Usage: metro2hdf [OPTIONS]...
+Usage: metro2hdf [options]...
 
-      --glob GLOB                 glob string for selecting metro run
-                                  files from a recursive walk over the
-                                  current working directory
-                                  (default: "*")
-  -e, --exclude CHANNEL           exclude matching channels from
-                                  processing (can be a glob string)
-  -i, --include CHANNEL           include only matching channels in
-                                  the processing
-      --help                      show this help and exit
+  Reads and processes metro data files and writes the datasets
+  into HDF5 files grouped by run.
 
-OUTPUT OPTIONS
-  -o, --output-dir DIR            write hdf5 files into the specified
-                                  directory (default: ".")
-      --short-names               shorten the output names to num.h5
-                                  (if there are multiple runs with
-                                  the same run number, only the first
-                                  one is processed)
-      --replace                   overwrite existing files
-      --chunk-size BYTES          write datasets in chunks with given
-                                  size, e.g. 100KiB
+Input Options:
+  -g, --glob [pattern]        glob string for selecting metro run
+                              files from a recursive walk over the
+                              current working directory
+                              (default: "*")
+  -e, --exclude [channel]     exclude matching channels from
+                              processing (can be a glob string)
+  -i, --include [channel]     include only matching channels in
+                              the processing
 
-HPTDC OPTIONS
-      --hptdc-rebuild-tables      force rebuild of step tables by
-                                  searching for scan and step markers
+Output Options:
+  -o, --output-dir [dir]      write hdf5 files into the specified
+                              directory (default: ".")
+  --short-names               shorten the output names to num.h5
+                              (if there are multiple runs with
+                              the same run number, only the first
+                              one is processed)
+  --replace                   overwrite existing files
+  --chunk-size [bytes]        write datasets in chunks with given
+                              size, e.g. 100KiB
 
-HPTDC OPTIONS (GRPS mode)
-      --hptdc-event-type {EP,EI}  type of recorded particles
-                                  (default: "EP")
-      --legacy-event-names        use old event names, e.g. EEEP
+HPTDC Options:
+  --hptdc-rebuild-tables      force rebuild of step tables by
+                              searching for scan and step markers
 
-HPTDC OPTIONS (HITS mode)
-      --hptdc-hit-filter FILTER   specify a filter for the tdc
-                                  channels (default: "01111111")
-      --hptdc-hit-mcp NUM         tdc channel number of the MCP
-                                  (default: 6) from 0 to 7
+HPTDC Options (GRPS mode):
+  --hptdc-event-type [EP|EI]  type of recorded particles (default: "EP")
+  --legacy-event-names        use old event names, e.g. EEEP
+
+HPTDC Options (HITS mode):
+  --hptdc-hit-filter [mask]   specify a mask filter for the tdc
+                              channels (default: "01111111")
+  --hptdc-hit-mcp [num]       tdc channel number of the MCP
+                              (default: 6) from 0 to 7
+
+General Options:
+  -h, --help                  print this help and exit
 ```
 
 ### Example
