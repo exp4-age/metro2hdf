@@ -22,7 +22,7 @@ pub fn parseChannel(
     h5f: *hdf5.File,
     io: std.Io,
     allocator: std.mem.Allocator,
-    options: metro.Options,
+    args: metro.Args,
 ) !void {
     // Initialize the reader with 1MB
     const buf_size = 1000000;
@@ -91,7 +91,7 @@ pub fn parseChannel(
 
     switch (freq) {
         .continuous => {
-            try stream_channel.parse(reader, h5f, shape, ch.name, &h5a, allocator, options);
+            try stream_channel.parse(reader, h5f, shape, ch.name, &h5a, allocator, args);
         },
         .step => {
             try step_channel.parse(reader, h5f, shape, ch.name, &h5a, allocator);

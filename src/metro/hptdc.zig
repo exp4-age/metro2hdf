@@ -16,7 +16,7 @@ pub fn parseChannel(
     h5f: *hdf5.File,
     io: std.Io,
     allocator: std.mem.Allocator,
-    options: metro.Options,
+    args: metro.Args,
 ) !void {
     // Initialize the reader with 1MB buffer
     const buf_size = 1000000;
@@ -24,7 +24,7 @@ pub fn parseChannel(
     var file_reader = file.reader(io, &read_buffer);
     var reader = &file_reader.interface;
 
-    var rebuild_tables = options.hptdc_rebuild_tables;
+    var rebuild_tables = args.hptdc_rebuild_tables;
     var old_style: bool = false;
 
     // Check for HPTDC marker
@@ -92,10 +92,10 @@ pub fn parseChannel(
 
     switch (mode) {
         .HITS => {
-            try dld.sortEvents(ch, &file_reader, h5f, &scan_table, &h5a, allocator, options);
+            try dld.sortEvents(ch, &file_reader, h5f, &scan_table, &h5a, allocator, args);
         },
         .GRPS => {
-            try coinc.sortEvents(&file_reader, h5f, &scan_table, &h5a, allocator, options);
+            try coinc.sortEvents(&file_reader, h5f, &scan_table, &h5a, allocator, args);
         },
     }
 }
