@@ -1,4 +1,6 @@
 const std = @import("std");
+const Allocator = std.mem.Allocator;
+const ArenaAllocator = std.heap.ArenaAllocator;
 const metro = @import("../../metro.zig");
 const hdf5 = @import("../../hdf5.zig");
 const ScanTable = @import("ScanTable.zig");
@@ -107,13 +109,156 @@ const DecodedWord = struct {
     }
 };
 
+const Events = struct {
+    data: []hdf5.BufferedDset(i32),
+    seen: []bool,
+    max_count: usize,
+    chunk_length: usize,
+    event_type: u8,
+    legacy_names: bool,
+    file: *hdf5.File,
+    scan_idx: usize,
+    step_idx: usize,
+    row_buffer: []i32,
+
+    gpa: Allocator,
+    arena: ArenaAllocator,
+
+    const Self = @This();
+
+    fn getIndex(self: Self, e_count: usize, p_count: usize) !usize {
+        if (e_count > self.max_count or p_count > self.max_count) return error.OutOfBounds;
+        const index = e_count + (self.max_count + 1) * p_count;
+        return index;
+    }
+
+    fn init(
+        gpa: Allocator,
+        max_count: usize,
+        chunk_size: usize,
+        event_type: u8,
+        legacy_names: bool,
+        file: *hdf5.File,
+        scan_idx: usize,
+        step_idx: usize,
+    ) !Events {
+        var arena_instance: ArenaAllocator = .init(gpa);
+        errdefer arena_instance.deinit();
+        const arena = arena_instance.allocator();
+
+        const max_index = (max_count + 1) * (max_count + 1);
+        const seen = try arena.alloc(bool, max_index);
+        @memset(seen, false);
+
+        return .{
+            .data = try arena.alloc(hdf5.BufferedDset(i32), max_index),
+            .seen = seen,
+            .max_count = max_count,
+            .chunk_length = try std.math.divFloor(usize, chunk_size, @sizeOf(i32)),
+            .event_type = event_type,
+            .legacy_names = legacy_names,
+            .file = file,
+            .scan_idx = scan_idx,
+            .step_idx = step_idx,
+            .row_buffer = try arena.alloc(i32, max_count * 2),
+            .gpa = gpa,
+            .arena = arena_instance,
+        };
+    }
+
+    fn deinit(self: *Self) void {
+        for (self.seen, 0..) |exists, i| {
+            if (exists) {
+                self.data[i].close();
+            }
+        }
+        self.arena.deinit();
+    }
+
+    fn initDset(self: *Self, e_count: usize, p_count: usize) !void {
+        const index = try self.getIndex(e_count, p_count);
+        const count = e_count + p_count;
+
+        if (self.seen[index]) return error.AlreadyExists;
+        if (count == 0) return error.EmptyEventCategory;
+
+        const arena = self.arena.allocator();
+
+        // Generate the event category name
+        var name: []u8 = undefined;
+        if (self.legacy_names) {
+            name = try arena.alloc(u8, count);
+            for (0..e_count) |i| name[i] = 'E';
+            for (0..p_count) |i| name[e_count..][i] = self.event_type;
+        } else if (p_count == 0) {
+            name = try arena.print("{d}E", .{e_count});
+        } else if (e_count == 0) {
+            name = try arena.print("{d}{c}", .{ p_count, self.event_type });
+        } else {
+            name = try arena.print("{d}E{d}{c}", .{ e_count, p_count, self.event_type });
+        }
+
+        const fmt = "{d}/by_idx/{d}/{s}";
+        const path = try arena.printSentinel(fmt, .{ self.scan_idx, self.step_idx, name }, 0);
+
+        if (self.chunk_length > 0) {
+            const buf = try arena.alloc(i32, self.chunk_length);
+            self.data[index] = try .chunked(buf, path, count, self.file.id);
+        } else {
+            self.data[index] = .allocating(self.gpa, path, count, self.file.id);
+        }
+
+        self.seen[index] = true;
+    }
+
+    fn appendRow(self: *Self, e_buf: []const i32, p_buf: []const i32) !void {
+        const e_count = e_buf.len;
+        const p_count = p_buf.len;
+        const index = self.getIndex(e_count, p_count) catch return;
+
+        // Initialize the dataset if it doesn't exist
+        if (!self.seen[index]) {
+            try self.initDset(e_count, p_count);
+        }
+
+        for (0..e_count) |i| self.row_buffer[i] = e_buf[i];
+        for (0..p_count) |i| self.row_buffer[e_count..][i] = p_buf[i];
+
+        try self.data[index].appendRow(self.row_buffer[0 .. e_count + p_count]);
+    }
+
+    fn flush(self: *Self) !void {
+        for (self.seen, 0..) |exists, i| {
+            if (exists) {
+                try self.data[i].flush();
+            }
+        }
+    }
+
+    fn writeAttr(self: *Self, h5a: *hdf5.AttrList) !void {
+        for (self.seen, 0..) |exists, i| {
+            if (exists) {
+                const id = self.data[i].id();
+                try h5a.write(id);
+            }
+        }
+    }
+
+    fn createLink(self: *Self, step_val: []const u8) !void {
+        const arena = self.arena.allocator();
+        const target = try arena.printSentinel("{d}/by_idx/{d}", .{ self.scan_idx, self.step_idx }, 0);
+        const link = try arena.printSentinel("{d}/{s}", .{ self.scan_idx, step_val }, 0);
+        try self.file.createLink(target, link);
+    }
+};
+
 pub fn sortEvents(
     file_reader: *std.Io.File.Reader,
     h5f: *hdf5.File,
     scan_table: *ScanTable,
     h5a: *hdf5.AttrList,
-    allocator: std.mem.Allocator,
-    args: metro.Args,
+    gpa: Allocator,
+    options: metro.Options,
 ) !void {
     // Parse or rebuild the scan table
     try scan_table.parseOrRebuild(Word, u32, file_reader);
@@ -123,19 +268,14 @@ pub fn sortEvents(
     const electron_channel: i8 = 1;
     const photon_channel: i8 = 2;
 
-    // Event type P or I for either EP or EI coincidences
-    const p2 = args.hptdc_event_type;
+    // Maximum number of coincident particles of the same type
+    const max_coinc = options.max_coinc;
 
-    // Maximum number of particles per particle type
-    const max_count: usize = 9;
-
-    var events: [max_count + 1][max_count + 1]std.ArrayList(i32) = undefined;
-    for (&events) |*row| {
-        for (row) |*ev| ev.* = .empty;
-    }
-    defer for (&events) |*row| {
-        for (row) |*ev| ev.deinit(allocator);
-    };
+    // Buffers for the event times
+    var e_buf: []i32 = try gpa.alloc(i32, max_coinc);
+    defer gpa.free(e_buf);
+    var p_buf: []i32 = try gpa.alloc(i32, max_coinc);
+    defer gpa.free(p_buf);
 
     for (scan_table.scans.items, 0..) |step_table, scan_idx| {
         for (step_table.steps.items, 0..) |step, step_idx| {
@@ -149,13 +289,21 @@ pub fn sortEvents(
             // Skip if there is no data
             if (step.data_size < 4 or @mod(step.data_size, 4) != 0) continue;
 
+            var events: Events = try .init(
+                gpa,
+                options.max_coinc,
+                options.chunk_size,
+                options.coinc_type,
+                options.legacy_names,
+                h5f,
+                scan_idx,
+                step_idx,
+            );
+            defer events.deinit();
+
             // Counters for the electron and photon events per bunch
             var e_count: usize = 0;
             var p_count: usize = 0;
-
-            // Buffers for the event times
-            var e_buf: [max_count]i32 = undefined;
-            var p_buf: [max_count]i32 = undefined;
 
             // Decode the words and sort by event category
             const n: usize = @intCast(@divExact(step.data_size, 4));
@@ -164,18 +312,13 @@ pub fn sortEvents(
                 switch (word.type) {
                     .RL => {
                         // Start of new bunch: process last event
-                        // Skip the last event if none or too many were found
+                        // Skip the last event if no particles were found
                         if (e_count == 0 and p_count == 0) continue;
-                        if (e_count > max_count or p_count > max_count) {
-                            e_count = 0;
-                            p_count = 0;
-                            continue;
-                        }
 
                         // Append row to the dataset of the event category
-                        const ev = &events[e_count][p_count];
-                        try ev.appendSlice(allocator, e_buf[0..e_count]);
-                        try ev.appendSlice(allocator, p_buf[0..p_count]);
+                        if (e_count <= max_coinc and p_count <= max_coinc) {
+                            try events.appendRow(e_buf[0..e_count], p_buf[0..p_count]);
+                        }
 
                         // Reset counters for the next bunch
                         e_count = 0;
@@ -185,11 +328,11 @@ pub fn sortEvents(
                         // Detected a particle: switch on which tdc channel
                         switch (word.arg1) {
                             electron_channel => {
-                                if (e_count < max_count) e_buf[e_count] = word.arg3;
+                                if (e_count < max_coinc) e_buf[e_count] = word.arg3;
                                 e_count += 1;
                             },
                             photon_channel => {
-                                if (p_count < max_count) p_buf[p_count] = word.arg3;
+                                if (p_count < max_coinc) p_buf[p_count] = word.arg3;
                                 p_count += 1;
                             },
                             else => {},
@@ -200,58 +343,16 @@ pub fn sortEvents(
             }
 
             // Process the last event
-            if (e_count <= max_count and p_count <= max_count) {
+            if (e_count <= max_coinc and p_count <= max_coinc) {
                 if (e_count != 0 or p_count != 0) {
-                    const ev = &events[e_count][p_count];
-                    try ev.appendSlice(allocator, e_buf[0..e_count]);
-                    try ev.appendSlice(allocator, p_buf[0..p_count]);
+                    try events.appendRow(e_buf[0..e_count], p_buf[0..p_count]);
                 }
             }
 
-            for (&events, 0..) |*row, i| {
-                for (row, 0..) |*ev, j| {
-                    // Skip if no events where found for this category
-                    if (ev.items.len == 0) continue;
+            try events.flush();
 
-                    // Create name for the dataset
-                    var name_buf: [18]u8 = undefined;
-                    var name = try std.fmt.bufPrint(&name_buf, "{d}E{d}{c}", .{ i, j, p2 });
-                    if (args.legacy_event_names) {
-                        for (0..i) |buf_idx| name_buf[buf_idx] = 'E';
-                        for (i..j + i) |buf_idx| name_buf[buf_idx] = p2;
-                        name = name_buf[0 .. i + j];
-                    } else {
-                        if (j == 0) {
-                            name = try std.fmt.bufPrint(&name_buf, "{d}E", .{i});
-                        } else if (i == 0) {
-                            name = try std.fmt.bufPrint(&name_buf, "{d}{c}", .{ j, p2 });
-                        }
-                    }
-
-                    // Set shape to 0 for a single particle
-                    const shape = if (i + j == 1) 0 else i + j;
-
-                    // Write the dataset
-                    const path = try allocator.printSentinel("{d}/by_idx/{d}/{s}", .{ scan_idx, step_idx, name }, 0);
-                    defer allocator.free(path);
-                    var h5d: hdf5.FixedDset(i32) = try .create(h5f.id, path, shape, ev.items);
-                    defer h5d.close();
-
-                    // Write attributes
-                    h5a.write(h5d.id) catch {};
-                    // Create step value link
-                    if (step.value) |step_val| {
-                        const target = try allocator.printSentinel("{d}/by_idx/{d}", .{ scan_idx, step_idx }, 0);
-                        defer allocator.free(target);
-                        const link = try allocator.printSentinel("{d}/{s}", .{ scan_idx, step_val }, 0);
-                        defer allocator.free(link);
-                        h5f.createLink(target, link) catch {};
-                    }
-
-                    // Clear the list for the next step
-                    ev.clearRetainingCapacity();
-                }
-            }
+            events.writeAttr(h5a) catch {};
+            if (step.value) |step_val| events.createLink(step_val) catch {};
         }
     }
 }

@@ -54,17 +54,19 @@ Output Options:
                               size, e.g. 100KiB
 
 HPTDC Options:
-  --hptdc-rebuild-tables      force rebuild of step tables by
+  --rebuild-tables            force rebuild of step tables by
                               searching for scan and step markers
 
 HPTDC Options (GRPS mode):
-  --hptdc-event-type [EP|EI]  type of recorded particles (default: "EP")
-  --legacy-event-names        use old event names, e.g. EEEP
+  --coinc-type [EP|EI]        type of recorded particles (default: "EP")
+  --max-coinc [num]           maximum number of coincident particles
+                              of the same type (default: 7)
+  --legacy-names              use old event names, e.g. EEEP
 
 HPTDC Options (HITS mode):
-  --hptdc-hit-filter [mask]   specify a mask filter for the tdc
+  --hit-filter [mask]         specify a mask filter for the tdc
                               channels (default: "01111111")
-  --hptdc-hit-mcp [num]       tdc channel number of the MCP
+  --mcp-channel [num]         tdc channel number of the MCP
                               (default: 6) from 0 to 7
 
 General Options:

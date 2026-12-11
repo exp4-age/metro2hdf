@@ -1,10 +1,11 @@
 const ScanTable = @This();
 
 const std = @import("std");
+const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
 scans: std.ArrayList(StepTable) = .empty,
-allocator: std.mem.Allocator,
+gpa: Allocator,
 offset: i64,
 size: i32,
 old_style: bool,
@@ -13,14 +14,14 @@ rebuild: bool,
 pub const StepTable = @import("StepTable.zig");
 
 pub fn init(
-    allocator: Allocator,
+    gpa: Allocator,
     offset: i64,
     size: i32,
     old_style: bool,
     rebuild: bool,
 ) ScanTable {
     return .{
-        .allocator = allocator,
+        .gpa = gpa,
         .offset = offset,
         .size = size,
         .old_style = old_style,
@@ -32,7 +33,7 @@ pub fn parseOrRebuild(
     self: *ScanTable,
     comptime Marker: type,
     comptime Datum: type,
-    file_reader: *std.Io.File.Reader,
+    file_reader: *Io.File.Reader,
 ) !void {
     if (self.rebuild or self.offset < 0 or self.size <= 0) {
         try self.rebuildTable(Marker, Datum, file_reader);
@@ -48,14 +49,14 @@ pub fn parseOrRebuild(
 }
 
 fn append(self: *@This(), step_table: StepTable) !void {
-    try self.scans.append(self.allocator, step_table);
+    try self.scans.append(self.gpa, step_table);
 }
 
 fn parseTable(
     self: *@This(),
     comptime Entry: type,
     comptime Datum: type,
-    file_reader: *std.Io.File.Reader,
+    file_reader: *Io.File.Reader,
 ) !void {
     const file_size = try file_reader.getSize();
     // Go to scan table start
@@ -66,7 +67,7 @@ fn parseTable(
 
     while (scan_idx < self.size) {
         // Create a new step table and deinit on error
-        var step_table = StepTable{ .allocator = self.allocator };
+        var step_table = StepTable{ .gpa = self.gpa };
         errdefer step_table.deinit();
 
         const step_count = try reader.takeInt(i32, .little);
@@ -95,7 +96,7 @@ fn rebuildTable(
     self: *@This(),
     comptime Marker: type,
     comptime Datum: type,
-    file_reader: *std.Io.File.Reader,
+    file_reader: *Io.File.Reader,
 ) !void {
     comptime {
         if (!@hasDecl(Marker, "scan_marker")) {
@@ -142,7 +143,7 @@ fn rebuildTable(
         if (try reader.takeStruct(Marker, .little) != Marker.step_marker) break;
 
         // Create a new step table and deinit on error
-        var step_table = StepTable{ .allocator = self.allocator };
+        var step_table = StepTable{ .gpa = self.gpa };
         errdefer step_table.deinit();
 
         // Keep track of data size
@@ -184,5 +185,5 @@ pub fn deinit(self: *@This()) void {
     for (self.scans.items) |*step_table| {
         step_table.deinit();
     }
-    self.scans.deinit(self.allocator);
+    self.scans.deinit(self.gpa);
 }

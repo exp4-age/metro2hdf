@@ -1,6 +1,8 @@
 const Run = @This();
 
 const std = @import("std");
+const fmt = std.fmt;
+const Allocator = std.mem.Allocator;
 const Channel = @import("Channel.zig");
 const hdf5 = @import("../hdf5.zig");
 
@@ -10,16 +12,12 @@ date: []const u8,
 time: []const u8,
 channels: std.ArrayList(Channel) = .empty,
 
-pub fn addChannel(
-    self: *@This(),
-    allocator: std.mem.Allocator,
-    channel: Channel,
-) !void {
-    try self.channels.append(allocator, channel);
+pub fn addChannel(self: *@This(), gpa: Allocator, channel: Channel) !void {
+    try self.channels.append(gpa, channel);
 }
 
-pub fn writeAttrs(self: *Run, h5f: *hdf5.File, allocator: std.mem.Allocator) !void {
-    var h5a: hdf5.AttrList = .init(allocator);
+pub fn writeAttrs(self: *Run, h5f: *hdf5.File, gpa: Allocator) !void {
+    var h5a: hdf5.AttrList = .init(gpa);
     defer h5a.deinit();
 
     // Measurement run number
@@ -28,10 +26,10 @@ pub fn writeAttrs(self: *Run, h5f: *hdf5.File, allocator: std.mem.Allocator) !vo
     try h5a.put("name", self.name);
     var buf: [10]u8 = undefined;
     // Format and append the date
-    const date = try std.fmt.bufPrint(&buf, "{s}-{s}-{s}", .{ self.date[0..2], self.date[2..4], self.date[4..8] });
+    const date = try fmt.bufPrint(&buf, "{s}-{s}-{s}", .{ self.date[0..2], self.date[2..4], self.date[4..8] });
     try h5a.put("date", date);
     // Format and append the time
-    const time = try std.fmt.bufPrint(&buf, "{s}:{s}:{s}", .{ self.time[0..2], self.time[2..4], self.time[4..6] });
+    const time = try fmt.bufPrint(&buf, "{s}:{s}:{s}", .{ self.time[0..2], self.time[2..4], self.time[4..6] });
     try h5a.put("time", time);
 
     // Write the attributes to the root group

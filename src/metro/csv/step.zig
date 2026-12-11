@@ -1,4 +1,5 @@
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const metro = @import("../../metro.zig");
 const hdf5 = @import("../../hdf5.zig");
 
@@ -8,7 +9,7 @@ pub fn parse(
     shape: usize,
     name: []const u8,
     h5a: *hdf5.AttrList,
-    allocator: std.mem.Allocator,
+    gpa: Allocator,
 ) !void {
     const col_num: usize = if (shape == 0) 1 else shape;
 
@@ -18,8 +19,8 @@ pub fn parse(
     var step_idx: usize = 0;
 
     // Store data in array list
-    var data = try allocator.alloc(f64, col_num);
-    defer allocator.free(data);
+    var data = try gpa.alloc(f64, col_num);
+    defer gpa.free(data);
 
     // Read line by line
     while (try reader.takeDelimiter('\n')) |line| {
@@ -36,8 +37,8 @@ pub fn parse(
 
             // Check if the line matched the expected shape and write the data
             if (n == col_num) {
-                const path = try allocator.printSentinel("{d}/by_idx/{d}/{s}", .{ scan_idx.?, step_idx, name }, 0);
-                defer allocator.free(path);
+                const path = try gpa.printSentinel("{d}/by_idx/{d}/{s}", .{ scan_idx.?, step_idx, name }, 0);
+                defer gpa.free(path);
                 var h5d: hdf5.FixedDset(f64) = try .create(h5f.id, path, shape, data);
                 h5a.write(h5d.id) catch {};
                 h5d.close();

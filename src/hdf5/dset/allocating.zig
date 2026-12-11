@@ -5,7 +5,7 @@ const getH5T = @import("../types.zig").getH5T;
 
 pub fn Allocating(comptime T: type) type {
     return struct {
-        allocator: std.mem.Allocator,
+        gpa: Allocator,
         path: [:0]const u8,
         shape: usize,
         data: std.ArrayList(T) = .empty,
@@ -15,13 +15,13 @@ pub fn Allocating(comptime T: type) type {
         const Self = @This();
 
         pub fn init(
-            allocator: Allocator,
+            gpa: Allocator,
             path: [:0]const u8,
             shape: usize,
             file_id: hdf5.hid_t,
         ) Self {
             return .{
-                .allocator = allocator,
+                .gpa = gpa,
                 .path = path,
                 .shape = if (shape > 1) shape else 1,
                 .file_id = file_id,
@@ -30,7 +30,7 @@ pub fn Allocating(comptime T: type) type {
 
         pub fn appendRow(self: *Self, row: []const T) !void {
             if (row.len != self.shape) return error.ShapeMismatch;
-            try self.data.appendSlice(self.allocator, row);
+            try self.data.appendSlice(self.gpa, row);
         }
 
         pub fn flush(self: *Self) !void {
@@ -81,7 +81,7 @@ pub fn Allocating(comptime T: type) type {
         }
 
         pub fn close(self: *Self) void {
-            self.data.deinit(self.allocator);
+            self.data.deinit(self.gpa);
             if (self.dset_id >= 0) {
                 if (hdf5.H5Dclose(self.dset_id) >= 0) self.dset_id = -1;
             }

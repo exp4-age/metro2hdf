@@ -1,4 +1,7 @@
 const std = @import("std");
+const Io = std.Io;
+const mem = std.mem;
+const Allocator = std.mem.Allocator;
 const metro = @import("../metro.zig");
 const hdf5 = @import("../hdf5.zig");
 const ScanTable = @import("hptdc/ScanTable.zig");
@@ -12,11 +15,11 @@ const Mode = enum {
 
 pub fn parseChannel(
     ch: metro.Channel,
-    file: *std.Io.File,
+    file: *Io.File,
     h5f: *hdf5.File,
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    args: metro.Args,
+    io: Io,
+    gpa: Allocator,
+    options: metro.Options,
 ) !void {
     // Initialize the reader with 1MB buffer
     const buf_size = 1000000;
@@ -24,11 +27,11 @@ pub fn parseChannel(
     var file_reader = file.reader(io, &read_buffer);
     var reader = &file_reader.interface;
 
-    var rebuild_tables = args.hptdc_rebuild_tables;
+    var rebuild_tables = options.rebuild_tables;
     var old_style: bool = false;
 
     // Check for HPTDC marker
-    if (!std.mem.eql(u8, try reader.take(5), "HPTDC")) return error.CorruptedHeader;
+    if (!mem.eql(u8, try reader.take(5), "HPTDC")) return error.CorruptedHeader;
 
     const header_size = try reader.takeInt(i32, .little);
     if (header_size < 32) return error.CorruptedHeader;
@@ -62,7 +65,7 @@ pub fn parseChannel(
         try file_reader.seekTo(@intCast(header_size + 9));
 
         // Next should be the 'DATA' marker
-        if (!std.mem.eql(u8, try reader.take(4), "DATA")) rebuild_tables = true;
+        if (!mem.eql(u8, try reader.take(4), "DATA")) rebuild_tables = true;
     } else {
         // Failed to get the mode: try parsing the old header style
         old_style = true;
@@ -78,7 +81,7 @@ pub fn parseChannel(
     }
 
     // Create and parse parameter table, it is okay if it fails
-    var h5a: hdf5.AttrList = .init(allocator);
+    var h5a: hdf5.AttrList = .init(gpa);
     defer h5a.deinit();
     h5a.put("name", ch.name) catch {};
     h5a.put("mode", @tagName(mode)) catch {};
@@ -87,22 +90,22 @@ pub fn parseChannel(
     }
 
     // Initialize the scan table with parsed settings (parseOrRebuild is called by sortEvents)
-    var scan_table: ScanTable = .init(allocator, scan_table_offset, scan_table_size, old_style, rebuild_tables);
+    var scan_table: ScanTable = .init(gpa, scan_table_offset, scan_table_size, old_style, rebuild_tables);
     defer scan_table.deinit();
 
     switch (mode) {
         .HITS => {
-            try dld.sortEvents(ch, &file_reader, h5f, &scan_table, &h5a, allocator, args);
+            try dld.sortEvents(ch, &file_reader, h5f, &scan_table, &h5a, gpa, options);
         },
         .GRPS => {
-            try coinc.sortEvents(&file_reader, h5f, &scan_table, &h5a, allocator, args);
+            try coinc.sortEvents(&file_reader, h5f, &scan_table, &h5a, gpa, options);
         },
     }
 }
 
 fn parseParamTable(
     h5a: *hdf5.AttrList,
-    file_reader: *std.Io.File.Reader,
+    file_reader: *Io.File.Reader,
     offset: i64,
     size: i32,
 ) !void {
@@ -111,9 +114,9 @@ fn parseParamTable(
     const table = try file_reader.interface.take(@intCast(size));
 
     // Parse line by line
-    var params = std.mem.splitScalar(u8, table, '\n');
+    var params = mem.splitScalar(u8, table, '\n');
     outer: while (params.next()) |line| {
-        var param = std.mem.splitScalar(u8, line, ' ');
+        var param = mem.splitScalar(u8, line, ' ');
         const name = param.next() orelse continue;
         const value = param.next() orelse continue;
         if (param.next() != null) continue;

@@ -1,6 +1,5 @@
 const std = @import("std");
-
-pub const Args = @import("metro/Args.zig");
+pub const Options = @import("metro/Options.zig");
 pub const Channel = @import("metro/Channel.zig");
 pub const Run = @import("metro/Run.zig");
 pub const RunTable = @import("metro/RunTable.zig");

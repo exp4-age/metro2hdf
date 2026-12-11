@@ -1,4 +1,5 @@
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const metro = @import("../../metro.zig");
 const hdf5 = @import("../../hdf5.zig");
 const ScanTable = @import("ScanTable.zig");
@@ -33,24 +34,24 @@ pub fn sortEvents(
     h5f: *hdf5.File,
     scan_table: *ScanTable,
     h5a: *hdf5.AttrList,
-    allocator: std.mem.Allocator,
-    args: metro.Args,
+    gpa: Allocator,
+    options: metro.Options,
 ) !void {
     // Parse or rebuild the scan table
     try scan_table.parseOrRebuild(Hit, Hit, file_reader);
     var reader = &file_reader.interface;
 
     // TDC channel number [0,7] of the MCP signal marking the start of an event
-    const mcp_channel: u3 = args.hptdc_hit_mcp;
+    const mcp_channel: u3 = options.mcp_channel;
     // Events are filtered based on which channels triggered using a bit mask
-    const filter = args.hptdc_hit_filter;
+    const filter = options.hit_filter;
     // Allocate one reusable chunk buffer when chunking is enabled
     var chunk_buf: ?[]f64 = null;
-    if (args.chunk_size != 0) {
-        const chunk_len = @divFloor(args.chunk_size, @sizeOf(f64));
-        chunk_buf = try allocator.alloc(f64, chunk_len);
+    if (options.chunk_size != 0) {
+        const chunk_len = @divFloor(options.chunk_size, @sizeOf(f64));
+        chunk_buf = try gpa.alloc(f64, chunk_len);
     }
-    defer if (chunk_buf) |buf| allocator.free(buf);
+    defer if (chunk_buf) |buf| gpa.free(buf);
 
     for (scan_table.scans.items, 0..) |step_table, scan_idx| {
         for (step_table.steps.items, 0..) |step, step_idx| {
@@ -61,13 +62,13 @@ pub fn sortEvents(
             if (step.data_size < @sizeOf(Hit)) continue;
 
             // Create an empty chunked dataset at scan_idx/by_idx/step_idx/name
-            const path = try allocator.printSentinel("{d}/by_idx/{d}/{s}", .{ scan_idx, step_idx, ch.name }, 0);
-            defer allocator.free(path);
+            const path = try gpa.printSentinel("{d}/by_idx/{d}/{s}", .{ scan_idx, step_idx, ch.name }, 0);
+            defer gpa.free(path);
             var h5d: hdf5.BufferedDset(f64) =
                 if (chunk_buf) |buf|
                     try .chunked(buf, path, 8, h5f.id)
                 else
-                    .allocating(allocator, path, 8, h5f.id);
+                    .allocating(gpa, path, 8, h5f.id);
             defer h5d.close();
 
             // Buffer for time signals of a single event
@@ -118,10 +119,10 @@ pub fn sortEvents(
             h5a.write(h5d.id()) catch {};
             // Create a shortcut link scan_idx/step_val pointing to scan_idx/by_idx/step_idx
             if (step.value) |step_val| {
-                const target = try allocator.printSentinel("{d}/by_idx/{d}", .{ scan_idx, step_idx }, 0);
-                defer allocator.free(target);
-                const link = try allocator.printSentinel("{d}/{s}", .{ scan_idx, step_val }, 0);
-                defer allocator.free(link);
+                const target = try gpa.printSentinel("{d}/by_idx/{d}", .{ scan_idx, step_idx }, 0);
+                defer gpa.free(target);
+                const link = try gpa.printSentinel("{d}/{s}", .{ scan_idx, step_val }, 0);
+                defer gpa.free(link);
                 h5f.createLink(target, link) catch {};
             }
         }

@@ -1,4 +1,4 @@
-const Args = @This();
+const Options = @This();
 
 const std = @import("std");
 const Io = std.Io;
@@ -15,11 +15,12 @@ output_dir: [:0]const u8 = ".",
 short_names: bool = false,
 replace: bool = false,
 chunk_size: usize = 0,
-hptdc_rebuild_tables: bool = false,
-hptdc_event_type: u8 = 'P',
-legacy_event_names: bool = false,
-hptdc_hit_filter: u8 = (@as(u8, 1) << 7) - 1,
-hptdc_hit_mcp: u3 = 6,
+rebuild_tables: bool = false,
+coinc_type: u8 = 'P',
+max_coinc: usize = 7,
+legacy_names: bool = false,
+hit_filter: u8 = (@as(u8, 1) << 7) - 1,
+mcp_channel: u3 = 6,
 
 const usage =
     \\Usage: metro2hdf [options]...
@@ -49,17 +50,19 @@ const usage =
     \\                              size, e.g. 100KiB
     \\
     \\HPTDC Options:
-    \\  --hptdc-rebuild-tables      force rebuild of step tables by
+    \\  --rebuild-tables            force rebuild of step tables by
     \\                              searching for scan and step markers
     \\
     \\HPTDC Options (GRPS mode):
-    \\  --hptdc-event-type [EP|EI]  type of recorded particles (default: "EP")
-    \\  --legacy-event-names        use old event names, e.g. EEEP
+    \\  --coinc-type [EP|EI]        type of recorded particles (default: "EP")
+    \\  --max-coinc [num]           maximum number of coincident particles
+    \\                              of the same type (default: 7)
+    \\  --legacy-names              use old event names, e.g. EEEP
     \\
     \\HPTDC Options (HITS mode):
-    \\  --hptdc-hit-filter [mask]   specify a mask filter for the tdc
+    \\  --hit-filter [mask]         specify a mask filter for the tdc
     \\                              channels (default: "01111111")
-    \\  --hptdc-hit-mcp [num]       tdc channel number of the MCP
+    \\  --mcp-channel [num]         tdc channel number of the MCP
     \\                              (default: 6) from 0 to 7
     \\
     \\General Options:
@@ -67,11 +70,11 @@ const usage =
     \\
 ;
 
-pub fn parse(init: process.Init) !Args {
+pub fn parse(init: process.Init) !Options {
     const arena = init.arena.allocator();
 
     // Initialize the args with default values
-    var self: Args = .{};
+    var self: Options = .{};
 
     const args = try init.minimal.args.toSlice(arena);
     var i: usize = 1;
@@ -125,48 +128,57 @@ pub fn parse(init: process.Init) !Args {
             if (self.chunk_size <= 1000) {
                 fatal("chunk size must be > 1kB", .{});
             }
-        } else if (mem.eql(u8, arg, "--hptdc-rebuild-tables")) {
-            self.hptdc_rebuild_tables = true;
-        } else if (mem.eql(u8, arg, "--hptdc-event-type")) {
+        } else if (mem.eql(u8, arg, "--rebuild-tables")) {
+            self.rebuild_tables = true;
+        } else if (mem.eql(u8, arg, "--coinc-type")) {
             if (i + 1 >= args.len) {
-                fatal("expected parameter after --hptdc-event-type", .{});
+                fatal("expected parameter after --coinc-type", .{});
             }
             i += 1;
             const next_arg = args[i];
             if (mem.eql(u8, next_arg, "EP")) {
-                self.hptdc_event_type = 'P';
+                self.coinc_type = 'P';
             } else if (mem.eql(u8, next_arg, "EI")) {
-                self.hptdc_event_type = 'I';
+                self.coinc_type = 'I';
             } else {
-                fatal("expected [EP|EI] after --hptdc-event-type, found {q}", .{next_arg});
+                fatal("expected [EP|EI] after --coinc-type, found {q}", .{next_arg});
             }
-        } else if (mem.eql(u8, arg, "--legacy-event-names")) {
-            self.legacy_event_names = true;
-        } else if (mem.eql(u8, arg, "--hptdc-hit-filter")) {
+        } else if (mem.eql(u8, arg, "--max-coinc")) {
             if (i + 1 >= args.len) {
-                fatal("expected parameter after --hptdc-hit-filter", .{});
+                fatal("expected parameter after --max-coinc", .{});
+            }
+            i += 1;
+            const next_arg = args[i];
+            self.max_coinc = fmt.parseInt(usize, next_arg, 10) catch {
+                fatal("expected [num] after --max-coinc, found {q}", .{next_arg});
+            };
+        } else if (mem.eql(u8, arg, "--legacy-names")) {
+            self.legacy_names = true;
+        } else if (mem.eql(u8, arg, "--hit-filter")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --hit-filter", .{});
             }
             i += 1;
             const next_arg = args[i];
             if (next_arg.len != 8) {
                 fatal("mask filter must be of length 8", .{});
             }
-            self.hptdc_hit_filter = fmt.parseInt(u8, next_arg, 2) catch {
-                fatal("expected [mask] after --hptdc-hit-filter, found {q}", .{next_arg});
+            self.hit_filter = fmt.parseInt(u8, next_arg, 2) catch {
+                fatal("expected [mask] after --hit-filter, found {q}", .{next_arg});
             };
-        } else if (mem.eql(u8, arg, "--hptdc-hit-mcp")) {
+        } else if (mem.eql(u8, arg, "--mcp-channel")) {
             if (i + 1 >= args.len) {
-                fatal("expected parameter after --hptdc-hit-mcp", .{});
+                fatal("expected parameter after --mcp-channel", .{});
             }
             i += 1;
             const next_arg = args[i];
             const channel = fmt.parseInt(u64, next_arg, 10) catch {
-                fatal("expected [num] after --hptdc-hit-mcp, found {q}", .{next_arg});
+                fatal("expected [num] after --mcp-channel, found {q}", .{next_arg});
             };
             if (channel > 7) {
                 fatal("tdc channels > 7 are not supported", .{});
             }
-            self.hptdc_hit_mcp = @intCast(channel);
+            self.mcp_channel = @intCast(channel);
         } else {
             fatal("unrecognized parameter: {q}", .{arg});
         }

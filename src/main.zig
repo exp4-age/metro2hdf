@@ -2,7 +2,6 @@ const std = @import("std");
 const Io = std.Io;
 const process = std.process;
 const fatal = std.process.fatal;
-
 const glob = @import("glob.zig");
 const metro = @import("metro.zig");
 const hdf5 = @import("hdf5.zig");
@@ -20,7 +19,7 @@ pub fn main(init: process.Init) !void {
     const arena = init.arena.allocator();
 
     // Parse command line arguments
-    const args: metro.Args = try .parse(init);
+    const args: metro.Options = try .parse(init);
 
     var summary: metro.Summary = .start_timer(io);
     const parent_progress_node = std.Progress.start(io, .{ .root_name = "metro2hdf" });
