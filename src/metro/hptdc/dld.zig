@@ -1,6 +1,5 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-
 const metro = @import("../../metro.zig");
 const hdf5 = @import("../../hdf5.zig");
 const ScanTable = @import("ScanTable.zig");

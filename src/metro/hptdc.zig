@@ -2,7 +2,6 @@ const std = @import("std");
 const Io = std.Io;
 const mem = std.mem;
 const Allocator = std.mem.Allocator;
-
 const metro = @import("../metro.zig");
 const hdf5 = @import("../hdf5.zig");
 const ScanTable = @import("hptdc/ScanTable.zig");

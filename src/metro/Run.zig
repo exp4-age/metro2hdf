@@ -3,7 +3,6 @@ const Run = @This();
 const std = @import("std");
 const fmt = std.fmt;
 const Allocator = std.mem.Allocator;
-
 const Channel = @import("Channel.zig");
 const hdf5 = @import("../hdf5.zig");
 

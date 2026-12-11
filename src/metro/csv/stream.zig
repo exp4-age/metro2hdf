@@ -2,7 +2,6 @@ const std = @import("std");
 const mem = std.mem;
 const Allocator = std.mem.Allocator;
 const fmt = std.fmt;
-
 const metro = @import("../../metro.zig");
 const hdf5 = @import("../../hdf5.zig");
 
@@ -43,7 +42,7 @@ pub fn parse(
 
             // Search for a step marker and parse the index and value
             if (step_marker.len < 8 or !mem.startsWith(u8, step_marker, "# STEP ")) continue;
-            const step = step_marker[7..step_marker.len - 1];
+            const step = step_marker[7 .. step_marker.len - 1];
             const sep = mem.findScalar(u8, step, ':') orelse continue;
             if (step.len < sep + 3) continue;
             const step_idx = fmt.parseInt(usize, step[0..sep], 10) catch continue;

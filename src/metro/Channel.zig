@@ -3,7 +3,6 @@ const Channel = @This();
 const std = @import("std");
 const mem = std.mem;
 const Allocator = std.mem.Allocator;
-
 const metro = @import("../metro.zig");
 const hdf5 = @import("../hdf5.zig");
 const csv = @import("csv.zig");

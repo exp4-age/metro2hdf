@@ -4,24 +4,24 @@ const std = @import("std");
 const hdf5 = @import("libhdf5");
 
 attrs: std.StringHashMap([:0]const u8),
-allocator: std.mem.Allocator,
+gpa: std.mem.Allocator,
 
-pub fn init(allocator: std.mem.Allocator) AttrList {
-    return .{ .attrs = .init(allocator), .allocator = allocator };
+pub fn init(gpa: std.mem.Allocator) AttrList {
+    return .{ .attrs = .init(gpa), .gpa = gpa };
 }
 
 pub fn put(self: *AttrList, name: []const u8, value: []const u8) !void {
     // Copy the strings and terminate them because this gets passed to hdf5
-    const key = try self.allocator.dupeSentinel(u8, name, 0);
-    errdefer self.allocator.free(key);
-    const val = try self.allocator.dupeSentinel(u8, value, 0);
-    errdefer self.allocator.free(val);
+    const key = try self.gpa.dupeSentinel(u8, name, 0);
+    errdefer self.gpa.free(key);
+    const val = try self.gpa.dupeSentinel(u8, value, 0);
+    errdefer self.gpa.free(val);
 
     const gop = try self.attrs.getOrPut(key);
     if (gop.found_existing) {
-        self.allocator.free(gop.value_ptr.*);
+        self.gpa.free(gop.value_ptr.*);
         gop.value_ptr.* = val;
-        self.allocator.free(key);
+        self.gpa.free(key);
     } else {
         gop.value_ptr.* = val;
     }
@@ -58,9 +58,9 @@ pub fn write(self: AttrList, obj: hdf5.hid_t) !void {
 pub fn deinit(self: *AttrList) void {
     var it = self.attrs.iterator();
     while (it.next()) |entry| {
-        self.allocator.free(entry.value_ptr.*);
+        self.gpa.free(entry.value_ptr.*);
         const key = entry.key_ptr.*;
-        self.allocator.free(key[0..key.len :0]);
+        self.gpa.free(key[0..key.len :0]);
     }
     self.attrs.deinit();
 }

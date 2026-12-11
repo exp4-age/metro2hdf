@@ -3,7 +3,6 @@ const Io = std.Io;
 const mem = std.mem;
 const Allocator = std.mem.Allocator;
 const fmt = std.fmt;
-
 const metro = @import("../metro.zig");
 const hdf5 = @import("../hdf5.zig");
 const step_channel = @import("csv/step.zig");
