@@ -1,7 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArenaAllocator = std.heap.ArenaAllocator;
-const bufPrint = std.fmt.bufPrint;
 
 const metro = @import("../../metro.zig");
 const hdf5 = @import("../../hdf5.zig");
@@ -112,24 +111,31 @@ const DecodedWord = struct {
 };
 
 const Events = struct {
-    data: [max_count + 1][max_count + 1]hdf5.BufferedDset(i32) = undefined,
-    seen: [max_count + 1][max_count + 1]bool = undefined,
+    data: []hdf5.BufferedDset(i32),
+    seen: []bool,
+    max_count: usize,
     chunk_length: usize,
     event_type: u8,
     legacy_names: bool,
     file: *hdf5.File,
     scan_idx: usize,
     step_idx: usize,
+    row_buffer: []i32,
 
     gpa: Allocator,
     arena: ArenaAllocator,
 
-    const max_count: usize = 9;
-
     const Self = @This();
+
+    fn getIndex(self: Self, e_count: usize, p_count: usize) !usize {
+        if (e_count > self.max_count or p_count > self.max_count) return error.OutOfBounds;
+        const index = e_count + (self.max_count + 1) * p_count;
+        return index;
+    }
 
     fn init(
         gpa: Allocator,
+        max_count: usize,
         chunk_size: usize,
         event_type: u8,
         legacy_names: bool,
@@ -137,99 +143,104 @@ const Events = struct {
         scan_idx: usize,
         step_idx: usize,
     ) !Events {
+        var arena_instance: ArenaAllocator = .init(gpa);
+        errdefer arena_instance.deinit();
+        const arena = arena_instance.allocator();
+
+        const max_index = (max_count + 1) * (max_count + 1);
+        const seen = try arena.alloc(bool, max_index);
+        @memset(seen, false);
+
         return .{
-            .seen = @splat(@splat(false)),
+            .data = try arena.alloc(hdf5.BufferedDset(i32), max_index),
+            .seen = seen,
+            .max_count = max_count,
             .chunk_length = try std.math.divFloor(usize, chunk_size, @sizeOf(i32)),
             .event_type = event_type,
             .legacy_names = legacy_names,
             .file = file,
             .scan_idx = scan_idx,
             .step_idx = step_idx,
+            .row_buffer = try arena.alloc(i32, max_count * 2),
             .gpa = gpa,
-            .arena = .init(gpa),
+            .arena = arena_instance,
         };
     }
 
     fn deinit(self: *Self) void {
-        for (0..max_count + 1) |i| {
-            for (0..max_count + 1) |j| {
-                if (self.seen[i][j]) {
-                    self.data[i][j].close();
-                }
+        for (self.seen, 0..) |exists, i| {
+            if (exists) {
+                self.data[i].close();
             }
         }
         self.arena.deinit();
     }
 
     fn initDset(self: *Self, e_count: usize, p_count: usize) !void {
+        const index = try self.getIndex(e_count, p_count);
         const count = e_count + p_count;
 
-        if (e_count > max_count or p_count > max_count) return error.OutOfBounds;
-        if (self.seen[e_count][p_count]) return error.AlreadyExists;
+        if (self.seen[index]) return error.AlreadyExists;
         if (count == 0) return error.EmptyEventCategory;
 
+        const arena = self.arena.allocator();
+
         // Generate the event category name
-        var name_buf: [max_count * 2]u8 = undefined;
-        var name: []const u8 = undefined;
+        var name: []u8 = undefined;
         if (self.legacy_names) {
-            for (0..e_count) |i| name_buf[i] = 'E';
-            for (0..p_count) |i| name_buf[e_count..][i] = self.event_type;
-            name = name_buf[0..e_count + p_count];
+            name = try arena.alloc(u8, count);
+            for (0..e_count) |i| name[i] = 'E';
+            for (0..p_count) |i| name[e_count..][i] = self.event_type;
         } else if (p_count == 0) {
-            name = bufPrint(&name_buf, "{d}E", .{e_count}) catch unreachable;
+            name = try arena.print("{d}E", .{e_count});
         } else if (e_count == 0) {
-            name = bufPrint(&name_buf, "{d}{c}", .{ p_count, self.event_type }) catch unreachable;
+            name = try arena.print("{d}{c}", .{ p_count, self.event_type });
         } else {
-            name = bufPrint(&name_buf, "{d}E{d}{c}", .{ e_count, p_count, self.event_type }) catch unreachable;
+            name = try arena.print("{d}E{d}{c}", .{ e_count, p_count, self.event_type });
         }
 
-        const arena = self.arena.allocator();
         const fmt = "{d}/by_idx/{d}/{s}";
         const path = try arena.printSentinel(fmt, .{ self.scan_idx, self.step_idx, name }, 0);
 
         if (self.chunk_length > 0) {
             const buf = try arena.alloc(i32, self.chunk_length);
-            self.data[e_count][p_count] = try .chunked(buf, path, count, self.file.id);
+            self.data[index] = try .chunked(buf, path, count, self.file.id);
         } else {
-            self.data[e_count][p_count] = .allocating(self.gpa, path, count, self.file.id);
+            self.data[index] = .allocating(self.gpa, path, count, self.file.id);
         }
 
-        self.seen[e_count][p_count] = true;
+        self.seen[index] = true;
     }
 
     fn appendRow(self: *Self, e_buf: []const i32, p_buf: []const i32) !void {
         const e_count = e_buf.len;
         const p_count = p_buf.len;
+        const index = self.getIndex(e_count, p_count) catch return;
 
         // Initialize the dataset if it doesn't exist
-        if (!self.seen[e_count][p_count]) {
+        if (!self.seen[index]) {
             try self.initDset(e_count, p_count);
         }
 
-        var row_buf: [max_count * 2]i32 = undefined;
-        for (0..e_count) |i| row_buf[i] = e_buf[i];
-        for (0..p_count) |i| row_buf[e_count..][i] = p_buf[i];
+        for (0..e_count) |i| self.row_buffer[i] = e_buf[i];
+        for (0..p_count) |i| self.row_buffer[e_count..][i] = p_buf[i];
 
-        try self.data[e_count][p_count].appendRow(row_buf[0..e_count + p_count]);
+        try self.data[index].appendRow(self.row_buffer[0 .. e_count + p_count]);
     }
 
     fn flush(self: *Self) !void {
-        for (0..max_count + 1) |i| {
-            for (0..max_count + 1) |j| {
-                if (self.seen[i][j]) {
-                    try self.data[i][j].flush();
-                }
+        for (self.seen, 0..) |exists, i| {
+            if (exists) {
+                try self.data[i].flush();
             }
         }
     }
 
     fn writeAttr(self: *Self, h5a: *hdf5.AttrList) !void {
-        for (0..max_count + 1) |i| {
-            for (0..max_count + 1) |j| {
-                if (self.seen[i][j]) {
-                    const id = self.data[i][j].id();
-                    try h5a.write(id);
-                }
+        for (self.seen, 0..) |exists, i| {
+            if (exists) {
+                const id = self.data[i].id();
+                try h5a.write(id);
             }
         }
     }
@@ -247,8 +258,8 @@ pub fn sortEvents(
     h5f: *hdf5.File,
     scan_table: *ScanTable,
     h5a: *hdf5.AttrList,
-    allocator: std.mem.Allocator,
-    args: metro.Args,
+    gpa: Allocator,
+    options: metro.Options,
 ) !void {
     // Parse or rebuild the scan table
     try scan_table.parseOrRebuild(Word, u32, file_reader);
@@ -258,8 +269,14 @@ pub fn sortEvents(
     const electron_channel: i8 = 1;
     const photon_channel: i8 = 2;
 
-    // Maximum number of particles per particle type
-    const max_count: usize = 9;
+    // Maximum number of coincident particles of the same type
+    const max_coinc = options.max_coinc;
+
+    // Buffers for the event times
+    var e_buf: []i32 = try gpa.alloc(i32, max_coinc);
+    defer gpa.free(e_buf);
+    var p_buf: []i32 = try gpa.alloc(i32, max_coinc);
+    defer gpa.free(p_buf);
 
     for (scan_table.scans.items, 0..) |step_table, scan_idx| {
         for (step_table.steps.items, 0..) |step, step_idx| {
@@ -274,10 +291,11 @@ pub fn sortEvents(
             if (step.data_size < 4 or @mod(step.data_size, 4) != 0) continue;
 
             var events: Events = try .init(
-                allocator,
-                args.chunk_size,
-                args.hptdc_event_type,
-                args.legacy_event_names,
+                gpa,
+                options.max_coinc,
+                options.chunk_size,
+                options.coinc_type,
+                options.legacy_names,
                 h5f,
                 scan_idx,
                 step_idx,
@@ -288,10 +306,6 @@ pub fn sortEvents(
             var e_count: usize = 0;
             var p_count: usize = 0;
 
-            // Buffers for the event times
-            var e_buf: [max_count]i32 = undefined;
-            var p_buf: [max_count]i32 = undefined;
-
             // Decode the words and sort by event category
             const n: usize = @intCast(@divExact(step.data_size, 4));
             for (0..n) |_| {
@@ -299,16 +313,13 @@ pub fn sortEvents(
                 switch (word.type) {
                     .RL => {
                         // Start of new bunch: process last event
-                        // Skip the last event if none or too many were found
+                        // Skip the last event if no particles were found
                         if (e_count == 0 and p_count == 0) continue;
-                        if (e_count > max_count or p_count > max_count) {
-                            e_count = 0;
-                            p_count = 0;
-                            continue;
-                        }
 
                         // Append row to the dataset of the event category
-                        try events.appendRow(e_buf[0..e_count], p_buf[0..p_count]);
+                        if (e_count <= max_coinc and p_count <= max_coinc) {
+                            try events.appendRow(e_buf[0..e_count], p_buf[0..p_count]);
+                        }
 
                         // Reset counters for the next bunch
                         e_count = 0;
@@ -318,11 +329,11 @@ pub fn sortEvents(
                         // Detected a particle: switch on which tdc channel
                         switch (word.arg1) {
                             electron_channel => {
-                                if (e_count < max_count) e_buf[e_count] = word.arg3;
+                                if (e_count < max_coinc) e_buf[e_count] = word.arg3;
                                 e_count += 1;
                             },
                             photon_channel => {
-                                if (p_count < max_count) p_buf[p_count] = word.arg3;
+                                if (p_count < max_coinc) p_buf[p_count] = word.arg3;
                                 p_count += 1;
                             },
                             else => {},
@@ -333,7 +344,7 @@ pub fn sortEvents(
             }
 
             // Process the last event
-            if (e_count <= max_count and p_count <= max_count) {
+            if (e_count <= max_coinc and p_count <= max_coinc) {
                 if (e_count != 0 or p_count != 0) {
                     try events.appendRow(e_buf[0..e_count], p_buf[0..p_count]);
                 }

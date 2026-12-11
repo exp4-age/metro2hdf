@@ -1,6 +1,9 @@
 const Channel = @This();
 
 const std = @import("std");
+const mem = std.mem;
+const Allocator = std.mem.Allocator;
+
 const metro = @import("../metro.zig");
 const hdf5 = @import("../hdf5.zig");
 const csv = @import("csv.zig");
@@ -17,11 +20,11 @@ pub const FileFormat = enum {
     jpg,
 
     pub fn parse(ext: []const u8) !FileFormat {
-        if (std.mem.eql(u8, ext, ".txt")) return .txt;
-        if (std.mem.eql(u8, ext, ".tdc")) return .tdc;
-        if (std.mem.eql(u8, ext, ".jpg")) return .jpg;
-        if (std.mem.eql(u8, ext, ".h5")) return .hdf5;
-        if (std.mem.eql(u8, ext, ".hdf5")) return .hdf5;
+        if (mem.eql(u8, ext, ".txt")) return .txt;
+        if (mem.eql(u8, ext, ".tdc")) return .tdc;
+        if (mem.eql(u8, ext, ".jpg")) return .jpg;
+        if (mem.eql(u8, ext, ".h5")) return .hdf5;
+        if (mem.eql(u8, ext, ".hdf5")) return .hdf5;
         return error.UnknownFormat;
     }
 };
@@ -31,16 +34,16 @@ pub fn parse(
     file: *std.Io.File,
     h5f: *hdf5.File,
     io: std.Io,
-    allocator: std.mem.Allocator,
-    args: metro.Args,
+    gpa: Allocator,
+    options: metro.Options,
 ) !void {
     // Call the parser based on the file format
     switch (self.format) {
         .txt => {
-            try csv.parseChannel(self, file, h5f, io, allocator, args);
+            try csv.parseChannel(self, file, h5f, io, gpa, options);
         },
         .tdc => {
-            try hptdc.parseChannel(self, file, h5f, io, allocator, args);
+            try hptdc.parseChannel(self, file, h5f, io, gpa, options);
         },
         else => {
             return error.UnknownFormat;

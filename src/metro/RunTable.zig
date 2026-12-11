@@ -1,10 +1,12 @@
 const RunTable = @This();
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
+const AutoArrayHashMapUnmanaged = std.AutoArrayHashMapUnmanaged;
 const glob = @import("../glob.zig");
 
-hm: std.AutoArrayHashMapUnmanaged(u64, Run) = .empty,
-allocator: std.mem.Allocator,
+hm: AutoArrayHashMapUnmanaged(u64, Run) = .empty,
+gpa: Allocator,
 
 pub const Run = @import("Run.zig");
 pub const Channel = @import("Channel.zig");
@@ -17,8 +19,8 @@ const SortContext = struct {
     }
 };
 
-pub fn init(allocator: std.mem.Allocator) RunTable {
-    return .{ .allocator = allocator };
+pub fn init(gpa: Allocator) RunTable {
+    return .{ .gpa = gpa };
 }
 
 pub fn count(self: *@This()) usize {
@@ -29,7 +31,7 @@ pub fn sort(self: *@This()) void {
     self.hm.sort(SortContext{ .keys = self.hm.keys() });
 }
 
-pub fn iterator(self: *@This()) std.AutoArrayHashMapUnmanaged(u64, Run).Iterator {
+pub fn iterator(self: *@This()) AutoArrayHashMapUnmanaged(u64, Run).Iterator {
     return self.hm.iterator();
 }
 
@@ -39,8 +41,8 @@ pub fn addChannel(
     exclude: [][:0]const u8,
     include: [][:0]const u8,
 ) !void {
-    const path = try self.allocator.dupe(u8, file_path);
-    errdefer self.allocator.free(path);
+    const path = try self.gpa.dupe(u8, file_path);
+    errdefer self.gpa.free(path);
 
     const stem = std.fs.path.stem(path);
     const ext = std.fs.path.extension(path);
@@ -81,8 +83,8 @@ pub fn addChannel(
     const channel = it.rest();
 
     // Get null terminated string for glob matching
-    const channel0 = try self.allocator.dupeSentinel(u8, channel, 0);
-    defer self.allocator.free(channel0);
+    const channel0 = try self.gpa.dupeSentinel(u8, channel, 0);
+    defer self.gpa.free(channel0);
 
     // Skip if the channel is not in the include list (if not empty)
     if (include.len > 0) {
@@ -99,7 +101,7 @@ pub fn addChannel(
     }
 
     // Add run to hash map or get the existing one
-    const gop = try self.hm.getOrPut(self.allocator, hash);
+    const gop = try self.hm.getOrPut(self.gpa, hash);
 
     if (gop.found_existing) {
         // Check if run info matches
@@ -113,7 +115,7 @@ pub fn addChannel(
 
     // Append the channel to the run
     errdefer if (!gop.found_existing) self.hm.swapRemoveAt(gop.index);
-    try gop.value_ptr.addChannel(self.allocator, .{ .path = path, .name = channel, .format = format });
+    try gop.value_ptr.addChannel(self.gpa, .{ .path = path, .name = channel, .format = format });
 }
 
 fn isDate(str: []const u8) bool {
@@ -136,9 +138,9 @@ fn isTime(str: []const u8) bool {
 pub fn deinit(self: *@This()) void {
     for (self.hm.values()) |*run| {
         for (run.channels.items) |ch| {
-            self.allocator.free(ch.path);
+            self.gpa.free(ch.path);
         }
-        run.deinit(self.allocator);
+        run.deinit(self.gpa);
     }
-    self.hm.deinit(self.allocator);
+    self.hm.deinit(self.gpa);
 }
