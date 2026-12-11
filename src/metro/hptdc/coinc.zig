@@ -1,6 +1,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArenaAllocator = std.heap.ArenaAllocator;
+const bufPrint = std.fmt.bufPrint;
 
 const metro = @import("../../metro.zig");
 const hdf5 = @import("../../hdf5.zig");
@@ -161,14 +162,11 @@ const Events = struct {
     }
 
     fn initDset(self: *Self, e_count: usize, p_count: usize) !void {
-        if (e_count > max_count or p_count > max_count) return error.OutOfBounds;
-
-        // Return if the dataset was already initialized
-        if (self.seen[e_count][p_count]) return;
-
-        // Fail if the total count is 0
         const count = e_count + p_count;
-        if (count == 0) return error.NullEvent;
+
+        if (e_count > max_count or p_count > max_count) return error.OutOfBounds;
+        if (self.seen[e_count][p_count]) return error.AlreadyExists;
+        if (count == 0) return error.EmptyEventCategory;
 
         // Generate the event category name
         var name_buf: [max_count * 2]u8 = undefined;
@@ -176,19 +174,18 @@ const Events = struct {
         if (self.legacy_names) {
             for (0..e_count) |i| name_buf[i] = 'E';
             for (0..p_count) |i| name_buf[e_count..][i] = self.event_type;
-            name = name_buf[0..count];
+            name = name_buf[0..e_count + p_count];
+        } else if (p_count == 0) {
+            name = bufPrint(&name_buf, "{d}E", .{e_count}) catch unreachable;
+        } else if (e_count == 0) {
+            name = bufPrint(&name_buf, "{d}{c}", .{ p_count, self.event_type }) catch unreachable;
         } else {
-            if (p_count == 0) {
-                name = std.fmt.bufPrint(&name_buf, "{d}E", .{e_count}) catch unreachable;
-            } else if (e_count == 0) {
-                name = std.fmt.bufPrint(&name_buf, "{d}{c}", .{ p_count, self.event_type }) catch unreachable;
-            } else {
-                name = std.fmt.bufPrint(&name_buf, "{d}E{d}{c}", .{ e_count, p_count, self.event_type }) catch unreachable;
-            }
+            name = bufPrint(&name_buf, "{d}E{d}{c}", .{ e_count, p_count, self.event_type }) catch unreachable;
         }
 
         const arena = self.arena.allocator();
-        const path = try arena.printSentinel("{d}/by_idx/{d}/{s}", .{ self.scan_idx, self.step_idx, name }, 0);
+        const fmt = "{d}/by_idx/{d}/{s}";
+        const path = try arena.printSentinel(fmt, .{ self.scan_idx, self.step_idx, name }, 0);
 
         if (self.chunk_length > 0) {
             const buf = try arena.alloc(i32, self.chunk_length);
@@ -205,7 +202,9 @@ const Events = struct {
         const p_count = p_buf.len;
 
         // Initialize the dataset if it doesn't exist
-        try self.initDset(e_count, p_count);
+        if (!self.seen[e_count][p_count]) {
+            try self.initDset(e_count, p_count);
+        }
 
         var row_buf: [max_count * 2]i32 = undefined;
         for (0..e_count) |i| row_buf[i] = e_buf[i];
@@ -339,6 +338,8 @@ pub fn sortEvents(
                     try events.appendRow(e_buf[0..e_count], p_buf[0..p_count]);
                 }
             }
+
+            try events.flush();
 
             events.writeAttr(h5a) catch {};
             if (step.value) |step_val| events.createLink(step_val) catch {};
