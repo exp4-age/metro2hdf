@@ -52,6 +52,8 @@ Output Options:
   --replace                   overwrite existing files
   --chunk-size [bytes]        write datasets in chunks with given
                               size, e.g. 100KiB
+  --log-file [file]           write logs to a file in the output
+                              directory instead of stderr
 
 HPTDC Options:
   --rebuild-tables            force rebuild of step tables by

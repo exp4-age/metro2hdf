@@ -15,6 +15,7 @@ output_dir: [:0]const u8 = ".",
 short_names: bool = false,
 replace: bool = false,
 chunk_size: usize = 0,
+log_file: ?[]const u8 = null,
 rebuild_tables: bool = false,
 coinc_type: u8 = 'P',
 max_coinc: usize = 7,
@@ -48,6 +49,8 @@ const usage =
     \\  --replace                   overwrite existing files
     \\  --chunk-size [bytes]        write datasets in chunks with given
     \\                              size, e.g. 100KiB
+    \\  --log-file [file]           write logs to a file in the output
+    \\                              directory instead of stderr
     \\
     \\HPTDC Options:
     \\  --rebuild-tables            force rebuild of step tables by
@@ -128,6 +131,12 @@ pub fn parse(init: process.Init) !Options {
             if (self.chunk_size <= 1000) {
                 fatal("chunk size must be > 1kB", .{});
             }
+        } else if (mem.eql(u8, arg, "--log-file")) {
+            if (i + 1 >= args.len) {
+                fatal("expected parameter after --log-file", .{});
+            }
+            i += 1;
+            self.log_file = args[i];
         } else if (mem.eql(u8, arg, "--rebuild-tables")) {
             self.rebuild_tables = true;
         } else if (mem.eql(u8, arg, "--coinc-type")) {

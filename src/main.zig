@@ -6,6 +6,29 @@ const glob = @import("glob.zig");
 const metro = @import("metro.zig");
 const hdf5 = @import("hdf5.zig");
 
+fn logFn(
+    comptime level: std.log.Level,
+    comptime scope: @EnumLiteral(),
+    comptime format: []const u8,
+    args: anytype,
+) void {
+    if (log_file_state) |interface| {
+        interface.print(level.asText() ++ ": ", .{}) catch {};
+        if (scope != .default) interface.print("({t}): ", .{scope}) catch {};
+        interface.print(format ++ "\n", args) catch {};
+        interface.flush() catch {};
+        return;
+    }
+    return std.log.defaultLog(level, scope, format, args);
+}
+
+var log_file_state: ?*Io.Writer = null;
+var log_file_buffer: [4096]u8 align(std.heap.page_size_min) = undefined;
+
+pub const std_options: std.Options = .{
+    .logFn = logFn,
+};
+
 pub fn main(init: process.Init) !void {
     const io = init.io;
 
@@ -36,6 +59,16 @@ pub fn main(init: process.Init) !void {
         fatal("could not open output directory '{s}'", .{args.output_dir});
     };
     defer out_dir.close(io);
+
+    // Open the log file, if requested
+    var log_file_writer: Io.File.Writer = undefined;
+    if (args.log_file) |filename| {
+        const file = out_dir.createFile(io, filename, .{ .truncate = false }) catch |err| {
+            fatal("could not open log file '{s}': {t}", .{ filename, err });
+        };
+        log_file_writer = .initStreaming(file, io, &log_file_buffer);
+        log_file_state = &log_file_writer.interface;
+    }
 
     // Build a table of runs and channel files
     var run_table: metro.RunTable = .init(arena);
